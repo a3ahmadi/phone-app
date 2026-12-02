@@ -47,13 +47,21 @@ jobs:
 
       
       
-      - name: Diagnose Kapt failure
+      
+      - name: Build Release APK with verbose logs
         run: |
-          echo "Checking Android Gradle Wrapper..."
-          ls -la android
-          echo "Running Kapt diagnostic..."
-          cd android
-          bash ./gradlew :app:kaptReleaseKotlin --stacktrace --info
+          set -o pipefail
+          flutter build apk --release --verbose 2>&1 | tee build-release.log
+
+      - name: Upload build diagnostic log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-release-diagnostic-log
+          path: build-release.log
+          if-no-files-found: warn
+          retention-days: 7
+
 
 
       - name: Upload APK artifact
