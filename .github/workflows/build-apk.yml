@@ -46,10 +46,14 @@ jobs:
         run: flutter pub get
 
       
+      
       - name: Diagnose Kapt failure
-        working-directory: android
         run: |
-          ./gradlew :app:kaptReleaseKotlin --stacktrace --info
+          echo "Checking Android Gradle Wrapper..."
+          ls -la android
+          echo "Running Kapt diagnostic..."
+          cd android
+          bash ./gradlew :app:kaptReleaseKotlin --stacktrace --info
 
 
       - name: Upload APK artifact
