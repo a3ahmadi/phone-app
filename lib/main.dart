@@ -1,122 +1,478 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-void main() {
-  runApp(const MyApp());
-}
+void main() => runApp(const CallManagerApp());
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+const _channel = MethodChannel('com.example.phone_app/call_manager');
 
-  // This widget is the root of your application.
+class CallManagerApp extends StatelessWidget {
+  const CallManagerApp({super.key});
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
-      ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
-    );
-  }
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'مدیریت تماس',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff176b67)),
+      useMaterial3: true,
+    ),
+    home: const Directionality(
+      textDirection: TextDirection.rtl,
+      child: Dashboard(),
+    ),
+  );
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
+class Dashboard extends StatefulWidget {
+  const Dashboard({super.key});
+  @override
+  State<Dashboard> createState() => _DashboardState();
+}
 
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+class _DashboardState extends State<Dashboard> {
+  Map<String, dynamic> state = {};
+  bool loading = true;
+  String? error;
+  Map<String, dynamic> get settings =>
+      Map<String, dynamic>.from(state['settings'] as Map? ?? {});
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
-}
-
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
-
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
-    });
+  void initState() {
+    super.initState();
+    refresh();
   }
 
+  Future<void> refresh() async {
+    try {
+      final value = await _channel.invokeMapMethod<String, dynamic>('getState');
+      if (mounted)
+        setState(() {
+          state = value ?? {};
+          loading = false;
+          error = null;
+        });
+    } on PlatformException catch (e) {
+      if (mounted)
+        setState(() {
+          loading = false;
+          error = e.message ?? 'خطا در خواندن داده‌ها';
+        });
+    } on MissingPluginException {
+      if (mounted)
+        setState(() {
+          loading = false;
+          error = 'این قابلیت فقط در نسخهٔ Android در دسترس است.';
+        });
+    }
+  }
+
+  Future<void> change(Map<String, dynamic> values) async {
+    final next = {...settings, ...values};
+    await _channel.invokeMethod<void>('setSettings', next);
+    await refresh();
+  }
+
+  Future<void> request(String method) async {
+    await _channel.invokeMethod<void>(method);
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    await refresh();
+  }
+
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
+    if (loading)
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    final numbers = List<Map>.from(state['numbers'] as List? ?? const []);
+    final history = List<Map>.from(state['history'] as List? ?? const []);
+    final sims = List<Map>.from(state['subscriptions'] as List? ?? const []);
     return Scaffold(
-      appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
-      ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
+      appBar: AppBar(title: const Text('مدیریت تماس')),
+      body: RefreshIndicator(
+        onRefresh: refresh,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
           children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
+            if (error != null)
+              _card(Text(error!, style: const TextStyle(color: Colors.red))),
+            _card(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'وضعیت برنامه',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('فعال‌سازی غربالگری تماس'),
+                    subtitle: const Text(
+                      'در حالت خاموش، تماس‌ها عادی مدیریت می‌شوند.',
+                    ),
+                    value: settings['screeningEnabled'] == true,
+                    onChanged: (v) => change({'screeningEnabled': v}),
+                  ),
+                  _status('نقش غربالگری تماس', state['roleHeld'] == true),
+                  if (state['roleHeld'] != true)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () => request('requestRole'),
+                        child: const Text('درخواست نقش از Android'),
+                      ),
+                    ),
+                  _status('دسترسی مخاطبان', state['contactsGranted'] == true),
+                  const Text(
+                    'این دسترسی لازم است تا Android تماس مخاطبان ذخیره‌شده را نیز برای بررسی به برنامه تحویل دهد.',
+                  ),
+                  if (state['contactsGranted'] != true)
+                    TextButton(
+                      onPressed: () => request('requestContacts'),
+                      child: const Text('درخواست دسترسی مخاطبان'),
+                    ),
+                ],
+              ),
             ),
+            _card(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'حالت تماس',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  DropdownButtonFormField<String>(
+                    initialValue:
+                        settings['selectedMode'] as String? ?? 'NORMAL',
+                    decoration: const InputDecoration(labelText: 'حالت فعلی'),
+                    items: const [
+                      DropdownMenuItem(value: 'NORMAL', child: Text('عادی')),
+                      DropdownMenuItem(
+                        value: 'ALLOWLIST',
+                        child: Text('فقط فهرست مجاز'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'DO_NOT_DISTURB',
+                        child: Text('رد تماس (مزاحم نشوید)'),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) change({'selectedMode': v});
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _modeDescription(
+                      settings['selectedMode'] as String? ?? 'NORMAL',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'رد تماس تضمین نمی‌کند که اینترنت سیم‌کارت دیگر قطع نشود یا زودتر وصل شود؛ نتیجه به گوشی، مودم و اپراتور بستگی دارد.',
+                  ),
+                ],
+              ),
+            ),
+            _card(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'فهرست مجاز',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      Text('${numbers.length}'),
+                      IconButton(
+                        onPressed: addNumber,
+                        icon: const Icon(Icons.add),
+                      ),
+                    ],
+                  ),
+                  if (numbers.isEmpty) const Text('شماره‌ای اضافه نشده است.'),
+                  ...numbers.map(
+                    (n) => SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: GestureDetector(
+                        onTap: () => editNumber(n),
+                        child: Text(
+                          (n['displayName'] as String?)?.isNotEmpty == true
+                              ? n['displayName'] as String
+                              : n['originalNumber'] as String? ?? '',
+                        ),
+                      ),
+                      subtitle: Text(n['normalizedNumber'] as String? ?? ''),
+                      value: n['enabled'] == true,
+                      onChanged: (v) async {
+                        await _channel.invokeMethod<void>('setNumberEnabled', {
+                          'id': n['id'],
+                          'enabled': v,
+                        });
+                        await refresh();
+                      },
+                      secondary: IconButton(
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: () async {
+                          await _channel.invokeMethod<void>(
+                            'deleteNumber',
+                            n['id'],
+                          );
+                          await refresh();
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            _card(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'پاسخ خودکار پیامکی',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('ارسال پیامک پس از رد تماس'),
+                    value: settings['autoReplyEnabled'] == true,
+                    onChanged: (v) async {
+                      if (v && state['smsGranted'] != true)
+                        await request('requestSmsPermission');
+                      await change({
+                        'autoReplyEnabled':
+                            v &&
+                            (state['smsGranted'] == true ||
+                                (await _reloadSmsGranted())),
+                      });
+                    },
+                  ),
+                  TextFormField(
+                    initialValue: settings['autoReplyText'] as String? ?? '',
+                    decoration: const InputDecoration(labelText: 'متن پیامک'),
+                    onFieldSubmitted: (v) => change({'autoReplyText': v}),
+                  ),
+                  if (sims.isNotEmpty)
+                    DropdownButtonFormField<int?>(
+                      initialValue:
+                          settings['selectedSmsSubscriptionId'] as int?,
+                      decoration: const InputDecoration(
+                        labelText: 'سیم‌کارت ارسال',
+                      ),
+                      items: [
+                        const DropdownMenuItem(
+                          value: null,
+                          child: Text('سیم پیش‌فرض Android'),
+                        ),
+                        ...sims.map(
+                          (s) => DropdownMenuItem<int?>(
+                            value: s['id'] as int,
+                            child: Text(s['label'] as String),
+                          ),
+                        ),
+                      ],
+                      onChanged: (v) =>
+                          change({'selectedSmsSubscriptionId': v}),
+                    ),
+                  if (state['phoneStateGranted'] != true)
+                    TextButton(
+                      onPressed: () => request('requestPhoneState'),
+                      child: const Text('دسترسی برای نمایش سیم‌کارت‌ها'),
+                    ),
+                  if (state['smsGranted'] != true)
+                    const Text('ارسال پیامک تا زمان اعطای مجوز در دسترس نیست.'),
+                ],
+              ),
+            ),
+            _card(
+              Column(
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('ثبت تاریخچه تماس'),
+                    value: settings['callHistoryEnabled'] != false,
+                    onChanged: (v) => change({'callHistoryEnabled': v}),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('اعلان‌های برنامه'),
+                    value: settings['notificationsEnabled'] != false,
+                    onChanged: (v) async {
+                      if (v) await request('requestNotifications');
+                      await change({'notificationsEnabled': v});
+                    },
+                  ),
+                ],
+              ),
+            ),
+            if (settings['callHistoryEnabled'] != false)
+              _card(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'فعالیت‌های اخیر',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    if (history.isEmpty)
+                      const Text('هنوز رویدادی ثبت نشده است.'),
+                    ...history
+                        .take(10)
+                        .map(
+                          (h) => ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(
+                              '${h['decision']} · ${h['phoneNumber'] ?? 'شماره نامشخص'}',
+                            ),
+                            subtitle: Text(
+                              '${h['reason']} · پیامک: ${h['smsResult'] ?? '—'}',
+                            ),
+                          ),
+                        ),
+                  ],
+                ),
+              ),
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
+    );
+  }
+
+  Future<bool> _reloadSmsGranted() async {
+    await refresh();
+    return state['smsGranted'] == true;
+  }
+
+  Widget _card(Widget child) => Card(
+    margin: const EdgeInsets.only(bottom: 12),
+    child: Padding(padding: const EdgeInsets.all(16), child: child),
+  );
+  Widget _status(String label, bool ok) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    leading: Icon(
+      ok ? Icons.check_circle : Icons.error_outline,
+      color: ok ? Colors.green : Colors.orange,
+    ),
+    title: Text('$label: ${ok ? 'فعال' : 'نیازمند تنظیم'}'),
+  );
+  String _modeDescription(String mode) => switch (mode) {
+    'ALLOWLIST' => 'شماره‌های فعال در فهرست مجاز می‌شوند؛ شماره‌های قابل‌شناسایی دیگر رد می‌شوند. شمارهٔ پنهان یا نامشخص مجاز می‌ماند.',
+    'DO_NOT_DISTURB' => 'تماس‌های قابل‌شناسایی رد می‌شوند و شمارهٔ پنهان یا نامشخص مجاز می‌ماند. محدودیت‌های Android و سازنده ممکن است مانع بررسی بعضی تماس‌ها شوند.',
+    _ => 'تماس‌ها عادی مدیریت می‌شوند و هیچ قاعده‌ای اعمال نمی‌شود.',
+  };
+
+  Future<void> addNumber() async {
+    final phone = TextEditingController();
+    final name = TextEditingController();
+    final values = await showDialog<List<String>>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('افزودن شماره'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: name,
+              decoration: const InputDecoration(labelText: 'نام (اختیاری)'),
+            ),
+            TextField(
+              controller: phone,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(
+                labelText: 'شماره موبایل ایران',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('انصراف'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, [name.text, phone.text]),
+            child: const Text('ذخیره'),
+          ),
+        ],
       ),
     );
+    if (values != null && values[1].trim().isNotEmpty) {
+      try {
+        await _channel.invokeMethod<void>('addNumber', {
+          'name': values[0],
+          'number': values[1],
+        });
+        await refresh();
+      } on PlatformException catch (e) {
+        if (mounted)
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.message ?? 'شماره معتبر نیست')),
+          );
+      }
+    }
+  }
+
+  Future<void> editNumber(Map number) async {
+    final phone = TextEditingController(
+      text: number['originalNumber'] as String? ?? '',
+    );
+    final name = TextEditingController(
+      text: number['displayName'] as String? ?? '',
+    );
+    final values = await showDialog<List<String>>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('ویرایش شماره'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: name,
+              decoration: const InputDecoration(labelText: 'نام (اختیاری)'),
+            ),
+            TextField(
+              controller: phone,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(
+                labelText: 'شماره موبایل ایران',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('انصراف'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, [name.text, phone.text]),
+            child: const Text('ذخیره'),
+          ),
+        ],
+      ),
+    );
+    if (values != null) {
+      try {
+        await _channel.invokeMethod<void>('editNumber', {
+          'id': number['id'],
+          'name': values[0],
+          'number': values[1],
+        });
+        await refresh();
+      } on PlatformException catch (e) {
+        if (mounted)
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.message ?? 'شماره معتبر نیست')),
+          );
+      }
+    }
   }
 }
