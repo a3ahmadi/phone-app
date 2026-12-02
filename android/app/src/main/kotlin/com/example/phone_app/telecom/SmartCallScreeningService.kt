@@ -42,7 +42,7 @@ class SmartCallScreeningService : CallScreeningService() {
                 val settings = dao.getSettingsOrDefault()
                 var historyId: Long? = null
                 if (settings.callHistoryEnabled) historyId = dao.addHistory(
-                    CallHistory(number, selectedMode = settings.selectedMode, decision = result.decision.name, reason = result.reason,
+                    CallHistory(phoneNumber = number, selectedMode = settings.selectedMode, decision = result.decision.name, reason = result.reason,
                         smsResult = if (rejected && settings.autoReplyEnabled && number != null) "pending" else null)
                 )
                 if (rejected && settings.notificationsEnabled) CallNotifications.rejected(this, number)
