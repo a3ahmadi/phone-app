@@ -28,12 +28,11 @@ object CallPolicyEngine {
     fun decide(enabled: Boolean, mode: OperatingMode, caller: String?, allowlist: Set<String>): PolicyResult {
         if (!enabled) return PolicyResult(CallDecision.ALLOW, "screening_disabled")
         if (mode == OperatingMode.NORMAL) return PolicyResult(CallDecision.ALLOW, "normal_mode")
-        val normalized = caller?.let(IranianPhoneNumber::normalize)
-            ?: return PolicyResult(CallDecision.ALLOW, "caller_unavailable")
+        if (caller.isNullOrBlank()) return PolicyResult(CallDecision.ALLOW, "caller_unavailable")
         return when (mode) {
             OperatingMode.NORMAL -> PolicyResult(CallDecision.ALLOW, "normal_mode")
             OperatingMode.DO_NOT_DISTURB -> PolicyResult(CallDecision.REJECT, "do_not_disturb")
-            OperatingMode.ALLOWLIST -> if (normalized in allowlist) {
+            OperatingMode.ALLOWLIST -> if (IranianPhoneNumber.normalize(caller)?.let { it in allowlist } == true) {
                 PolicyResult(CallDecision.ALLOW, "allowlist_match")
             } else PolicyResult(CallDecision.REJECT, "not_in_allowlist")
         }

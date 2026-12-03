@@ -2,6 +2,7 @@ package com.example.phone_app.telecom
 
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import android.telecom.Call
 import android.telecom.CallScreeningService
 import com.example.phone_app.data.CallHistory
@@ -28,12 +29,18 @@ class SmartCallScreeningService : CallScreeningService() {
                 val dao = CallManagerDatabase.get(this).dao()
                 val settings = dao.getSettingsOrDefault()
                 val mode = runCatching { OperatingMode.valueOf(settings.selectedMode) }.getOrDefault(OperatingMode.NORMAL)
-                val allowlist = dao.enabledNumbers().mapNotNull { it.normalizedNumber }.toSet()
+                val allowlist = if (mode == OperatingMode.ALLOWLIST) {
+                    dao.enabledNumbers().map { it.normalizedNumber }.toSet()
+                } else emptySet()
                 CallPolicyEngine.decide(settings.screeningEnabled, mode, number, allowlist)
-            }.get(1200, TimeUnit.MILLISECONDS)
-        } catch (_: Exception) { PolicyResult(CallDecision.ALLOW, "policy_unavailable") }
+            }.get(3500, TimeUnit.MILLISECONDS)
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not load call policy; allowing call", error)
+            PolicyResult(CallDecision.ALLOW, "policy_unavailable")
+        }
 
         val rejected = result.decision == CallDecision.REJECT
+        Log.i(TAG, "Screened incoming call: decision=${result.decision}, reason=${result.reason}")
         respondToCall(details, CallResponse.Builder().setRejectCall(rejected).build())
 
         io.execute {
@@ -48,6 +55,7 @@ class SmartCallScreeningService : CallScreeningService() {
                 if (rejected && settings.notificationsEnabled) CallNotifications.rejected(this, number)
                 if (rejected && settings.autoReplyEnabled && number != null) {
                     val smsStatus = AutoReplySender.send(this, number, settings.autoReplyText, settings.selectedSmsSubscriptionId)
+                    Log.i(TAG, "Auto-reply SMS result=$smsStatus")
                     if (historyId != null) dao.updateSmsResult(historyId, smsStatus)
                 }
             }
@@ -55,4 +63,6 @@ class SmartCallScreeningService : CallScreeningService() {
     }
 
     override fun onDestroy() { io.shutdown(); screeningIo.shutdown(); super.onDestroy() }
+
+    companion object { private const val TAG = "SmartCallScreening" }
 }

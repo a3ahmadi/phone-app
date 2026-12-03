@@ -26,6 +26,14 @@ class CallPolicyEngineTest {
         assertEquals(CallDecision.REJECT, CallPolicyEngine.decide(true, OperatingMode.DO_NOT_DISTURB, "+989121234567", emptySet()).decision)
     }
 
+    @Test fun dndRejectsIdentifiableNumberEvenWhenNotIranianMobile() {
+        assertEquals(CallDecision.REJECT, CallPolicyEngine.decide(true, OperatingMode.DO_NOT_DISTURB, "+442079460000", emptySet()).decision)
+    }
+
+    @Test fun allowlistRejectsIdentifiableNumberWithUnsupportedFormat() {
+        assertEquals(CallDecision.REJECT, CallPolicyEngine.decide(true, OperatingMode.ALLOWLIST, "+442079460000", emptySet()).decision)
+    }
+
     @Test fun iranianFormatsNormalizeExactly() {
         assertEquals("+989121234567", IranianPhoneNumber.normalize("09121234567"))
         assertEquals("+989121234567", IranianPhoneNumber.normalize("+989121234567"))

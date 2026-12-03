@@ -13,10 +13,16 @@ object AutoReplySender {
     fun send(context: Context, number: String, text: String, subscriptionId: Int?): String {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return "permission_missing"
         return try {
-            val manager = if (subscriptionId != null && subscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
-                if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java).createForSubscriptionId(subscriptionId)
-                else SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
-            } else SmsManager.getDefault()
+            val selectedSubscriptionId = subscriptionId
+                ?: SmsManager.getDefaultSmsSubscriptionId().takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+            if (selectedSubscriptionId == null || selectedSubscriptionId == SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                return "subscription_required"
+            }
+            val manager = if (Build.VERSION.SDK_INT >= 31) {
+                context.getSystemService(SmsManager::class.java).createForSubscriptionId(selectedSubscriptionId)
+            } else {
+                SmsManager.getSmsManagerForSubscriptionId(selectedSubscriptionId)
+            }
             manager.sendTextMessage(number, null, text, null, null)
             "submitted"
         } catch (_: Exception) { "failed" }

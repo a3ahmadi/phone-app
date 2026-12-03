@@ -279,6 +279,14 @@ class _DashboardState extends State<Dashboard> {
                       onChanged: (v) =>
                           change({'selectedSmsSubscriptionId': v}),
                     ),
+                  if (sims.length > 1 &&
+                      settings['selectedSmsSubscriptionId'] == null)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text(
+                        'برای ارسال پیامک در گوشی دو سیم‌کارته، یک سیم‌کارت را انتخاب کنید.',
+                      ),
+                    ),
                   if (state['phoneStateGranted'] != true)
                     TextButton(
                       onPressed: () => request('requestPhoneState'),
