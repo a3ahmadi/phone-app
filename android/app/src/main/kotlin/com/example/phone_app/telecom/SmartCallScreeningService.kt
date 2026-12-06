@@ -41,7 +41,15 @@ class SmartCallScreeningService : CallScreeningService() {
 
         val rejected = result.decision == CallDecision.REJECT
         Log.i(TAG, "Screened incoming call: decision=${result.decision}, reason=${result.reason}")
-        respondToCall(details, CallResponse.Builder().setRejectCall(rejected).build())
+        // setDisallowCall actually stops the call from ringing; setRejectCall only
+        // declines it. Using both is what makes blocking reliable across OEMs.
+        respondToCall(
+            details,
+            CallResponse.Builder()
+                .setDisallowCall(rejected)
+                .setRejectCall(rejected)
+                .build(),
+        )
 
         io.execute {
             runCatching {

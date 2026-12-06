@@ -16,7 +16,7 @@ object CallNotifications {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel("screened_calls", "تماس‌های ردشده", NotificationManager.IMPORTANCE_DEFAULT))
         manager.notify(System.currentTimeMillis().toInt(), NotificationCompat.Builder(context, "screened_calls")
-            .setSmallIcon(R.mipmap.ic_launcher).setContentTitle("تماس ورودی رد شد")
+            .setSmallIcon(R.drawable.ic_notification).setContentTitle("تماس ورودی رد شد")
             .setContentText(number ?: "شماره نامشخص").setAutoCancel(true).build())
     }
 }

@@ -28,7 +28,7 @@ class Dashboard extends StatefulWidget {
   State<Dashboard> createState() => _DashboardState();
 }
 
-class _DashboardState extends State<Dashboard> {
+class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   Map<String, dynamic> state = {};
   bool loading = true;
   String? error;
@@ -38,7 +38,21 @@ class _DashboardState extends State<Dashboard> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState lifecycleState) {
+    // Re-read permissions/role whenever the user returns to the app (e.g. after
+    // granting a permission or the call-screening role in system settings).
+    if (lifecycleState == AppLifecycleState.resumed) refresh();
   }
 
   Future<void> refresh() async {
@@ -72,9 +86,32 @@ class _DashboardState extends State<Dashboard> {
   }
 
   Future<void> request(String method) async {
-    await _channel.invokeMethod<void>(method);
-    await Future<void>.delayed(const Duration(milliseconds: 350));
+    try {
+      // The native side now completes this call only after the user answers the
+      // system dialog, so we can refresh and get the real result immediately.
+      await _channel.invokeMethod<bool>(method);
+    } on PlatformException catch (_) {
+      // Ignore; refresh below reflects the actual permission state.
+    }
     await refresh();
+  }
+
+  Future<void> requestRole() async {
+    bool granted = false;
+    try {
+      granted = await _channel.invokeMethod<bool>('requestRole') ?? false;
+    } on PlatformException catch (_) {}
+    if (!mounted) return;
+    await refresh();
+    if (!granted && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'نقش غربالگری اعطا نشد. از «تنظیمات ← برنامه‌های پیش‌فرض ← غربالگری تماس» فعالش کنید.',
+          ),
+        ),
+      );
+    }
   }
 
   @override
@@ -111,14 +148,18 @@ class _DashboardState extends State<Dashboard> {
                     onChanged: (v) => change({'screeningEnabled': v}),
                   ),
                   _status('نقش غربالگری تماس', state['roleHeld'] == true),
-                  if (state['roleHeld'] != true)
+                  if (state['roleHeld'] != true) ...[
+                    const Text(
+                      'برای فعال‌سازی، به «تنظیمات ← برنامه‌های پیش‌فرض ← غربالگری تماس» بروید و این برنامه را انتخاب کنید.',
+                    ),
                     Align(
                       alignment: Alignment.centerRight,
                       child: TextButton(
-                        onPressed: () => request('requestRole'),
+                        onPressed: () => requestRole(),
                         child: const Text('درخواست نقش از Android'),
                       ),
                     ),
+                  ],
                   _status('دسترسی مخاطبان', state['contactsGranted'] == true),
                   const Text(
                     'این دسترسی لازم است تا Android تماس مخاطبان ذخیره‌شده را نیز برای بررسی به برنامه تحویل دهد.',
@@ -242,14 +283,21 @@ class _DashboardState extends State<Dashboard> {
                     title: const Text('ارسال پیامک پس از رد تماس'),
                     value: settings['autoReplyEnabled'] == true,
                     onChanged: (v) async {
-                      if (v && state['smsGranted'] != true)
+                      final messenger = ScaffoldMessenger.of(context);
+                      if (v && state['smsGranted'] != true) {
                         await request('requestSmsPermission');
-                      await change({
-                        'autoReplyEnabled':
-                            v &&
-                            (state['smsGranted'] == true ||
-                                (await _reloadSmsGranted())),
-                      });
+                        if (!mounted) return;
+                        if (state['smsGranted'] != true) {
+                          messenger.showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'بدون مجوز ارسال پیامک، پاسخ خودکار ارسال نمی‌شود.',
+                              ),
+                            ),
+                          );
+                        }
+                      }
+                      await change({'autoReplyEnabled': v});
                     },
                   ),
                   TextFormField(
@@ -279,12 +327,12 @@ class _DashboardState extends State<Dashboard> {
                       onChanged: (v) =>
                           change({'selectedSmsSubscriptionId': v}),
                     ),
-                  if (sims.length > 1 &&
+                  if (sims.isNotEmpty &&
                       settings['selectedSmsSubscriptionId'] == null)
                     const Padding(
                       padding: EdgeInsets.only(top: 8),
                       child: Text(
-                        'برای ارسال پیامک در گوشی دو سیم‌کارته، یک سیم‌کارت را انتخاب کنید.',
+                        'برای ارسال مطمئن پیامک (خصوصاً در گوشی دو سیم‌کارته یا وقتی این برنامه پیامک پیش‌فرض نیست) یک سیم‌کارت را انتخاب کنید.',
                       ),
                     ),
                   if (state['phoneStateGranted'] != true)
@@ -352,11 +400,6 @@ class _DashboardState extends State<Dashboard> {
         ),
       ),
     );
-  }
-
-  Future<bool> _reloadSmsGranted() async {
-    await refresh();
-    return state['smsGranted'] == true;
   }
 
   Widget _card(Widget child) => Card(

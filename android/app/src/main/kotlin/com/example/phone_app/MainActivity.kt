@@ -2,6 +2,7 @@ package com.example.phone_app
 
 import android.Manifest
 import android.app.role.RoleManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.telephony.SubscriptionManager
@@ -17,6 +18,11 @@ class MainActivity : FlutterActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val channelName = "com.example.phone_app/call_manager"
 
+    // Pending system dialogs, so the Dart side waits for the real result instead
+    // of guessing after a fixed delay.
+    private val pendingPermissionResults = mutableMapOf<Int, MethodChannel.Result>()
+    private var pendingRoleResult: MethodChannel.Result? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).setMethodCallHandler { call, result ->
@@ -24,16 +30,29 @@ class MainActivity : FlutterActivity() {
                 "requestRole" -> {
                     if (Build.VERSION.SDK_INT >= 29) {
                         val roles = getSystemService(RoleManager::class.java)
-                        if (roles.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING), 41)
+                        if (roles.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) {
+                            pendingRoleResult = result
+                            startActivityForResult(
+                                roles.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING),
+                                ROLE_REQUEST_CODE,
+                            )
+                            return@setMethodCallHandler
+                        }
+                        result.success(false)
+                    } else {
+                        // Call screening role exists only on Android 10+.
+                        result.success(false)
                     }
-                    result.success(null)
                 }
-                "requestContacts" -> { requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 42); result.success(null) }
-                "requestSmsPermission" -> { requestPermissions(arrayOf(Manifest.permission.SEND_SMS), 43); result.success(null) }
-                "requestPhoneState" -> { requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), 44); result.success(null) }
+                "requestContacts" -> requestPermission(Manifest.permission.READ_CONTACTS, REQ_CONTACTS, result)
+                "requestSmsPermission" -> requestPermission(Manifest.permission.SEND_SMS, REQ_SMS, result)
+                "requestPhoneState" -> requestPermission(Manifest.permission.READ_PHONE_STATE, REQ_PHONE_STATE, result)
                 "requestNotifications" -> {
-                    if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 45)
-                    result.success(null)
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        requestPermission(Manifest.permission.POST_NOTIFICATIONS, REQ_NOTIFICATIONS, result)
+                    } else {
+                        result.success(true)
+                    }
                 }
                 "getState" -> io.execute {
                     runCatching {
@@ -103,7 +122,45 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    override fun onDestroy() { io.shutdown(); super.onDestroy() }
+    private fun requestPermission(permission: String, requestCode: Int, result: MethodChannel.Result) {
+        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
+            result.success(true)
+            return
+        }
+        pendingPermissionResults[requestCode] = result
+        requestPermissions(arrayOf(permission), requestCode)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        pendingPermissionResults.remove(requestCode)?.success(granted)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == ROLE_REQUEST_CODE) {
+            val held = Build.VERSION.SDK_INT >= 29 &&
+                getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
+            pendingRoleResult?.success(held)
+            pendingRoleResult = null
+        }
+    }
+
+    override fun onDestroy() {
+        pendingPermissionResults.clear()
+        pendingRoleResult = null
+        io.shutdown()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val ROLE_REQUEST_CODE = 41
+        private const val REQ_CONTACTS = 42
+        private const val REQ_SMS = 43
+        private const val REQ_PHONE_STATE = 44
+        private const val REQ_NOTIFICATIONS = 45
+    }
 }
 
 private fun AppSettings.asMap() = mapOf("screeningEnabled" to screeningEnabled, "selectedMode" to selectedMode,
