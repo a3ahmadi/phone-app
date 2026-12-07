@@ -1,9 +1,28 @@
 package com.example.phone_app.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 enum class OperatingMode { NORMAL, ALLOWLIST, DO_NOT_DISTURB }
+
+/**
+ * How a blocked call is terminated.
+ *
+ * The network tears down mobile data for a non-VoLTE incoming call before screening even
+ * runs, so the app cannot prevent the initial blip. It can only choose how fast the call
+ * ends (data comes back sooner) versus how natural it sounds to the caller.
+ */
+enum class BlockStyle {
+    /** Disallow + reject now. Shortest data outage; the caller may hear a quick busy/end tone. */
+    IMMEDIATE,
+
+    /**
+     * Never reject: the call simply never rings here and the caller hears ordinary ringback
+     * until they or the network give up. No telltale tone, but data stays down for the ring.
+     */
+    SILENT,
+}
 
 @Entity(tableName = "allowed_numbers")
 data class AllowedNumber(
@@ -36,4 +55,9 @@ data class AppSettings(
     val selectedSmsSubscriptionId: Int? = null,
     val callHistoryEnabled: Boolean = true,
     val notificationsEnabled: Boolean = true,
+    /** Show a short "answer this call?" prompt before the phone starts ringing. */
+    @ColumnInfo(defaultValue = "0")
+    val confirmBeforeRing: Boolean = false,
+    @ColumnInfo(defaultValue = "'IMMEDIATE'")
+    val blockStyle: String = BlockStyle.IMMEDIATE.name,
 )

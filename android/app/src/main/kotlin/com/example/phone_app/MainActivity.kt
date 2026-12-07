@@ -47,6 +47,17 @@ class MainActivity : FlutterActivity() {
                 "requestContacts" -> requestPermission(Manifest.permission.READ_CONTACTS, REQ_CONTACTS, result)
                 "requestSmsPermission" -> requestPermission(Manifest.permission.SEND_SMS, REQ_SMS, result)
                 "requestPhoneState" -> requestPermission(Manifest.permission.READ_PHONE_STATE, REQ_PHONE_STATE, result)
+                "requestFullScreenIntent" -> {
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        runCatching {
+                            startActivity(Intent(
+                                android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                                android.net.Uri.parse("package:$packageName"),
+                            ))
+                        }
+                    }
+                    result.success(true)
+                }
                 "requestNotifications" -> {
                     if (Build.VERSION.SDK_INT >= 33) {
                         requestPermission(Manifest.permission.POST_NOTIFICATIONS, REQ_NOTIFICATIONS, result)
@@ -68,6 +79,9 @@ class MainActivity : FlutterActivity() {
                             "contactsGranted" to (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED),
                             "smsGranted" to (ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED),
                             "phoneStateGranted" to (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED),
+                            "notificationsGranted" to (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED),
+                            "fullScreenIntentAllowed" to com.example.phone_app.notifications.CallPromptNotifier.canShowFullScreen(this),
+                            "mobileNetworkType" to currentMobileNetworkType(),
                             "numbers" to dao.allNumbers().map { it.asMap() }, "history" to dao.recentHistory().map { it.asMap() }, "subscriptions" to sims)
                     }.onSuccess { runOnUiThread { result.success(it) } }.onFailure { runOnUiThread { result.error("STORAGE", it.message, null) } }
                 }
@@ -83,7 +97,9 @@ class MainActivity : FlutterActivity() {
                             autoReplyText = args["autoReplyText"] as? String ?: old.autoReplyText,
                             selectedSmsSubscriptionId = (args["selectedSmsSubscriptionId"] as? Number)?.toInt(),
                             callHistoryEnabled = args["callHistoryEnabled"] as? Boolean ?: old.callHistoryEnabled,
-                            notificationsEnabled = args["notificationsEnabled"] as? Boolean ?: old.notificationsEnabled))
+                            notificationsEnabled = args["notificationsEnabled"] as? Boolean ?: old.notificationsEnabled,
+                            confirmBeforeRing = args["confirmBeforeRing"] as? Boolean ?: old.confirmBeforeRing,
+                            blockStyle = args["blockStyle"] as? String ?: old.blockStyle))
                     }.onSuccess { runOnUiThread { result.success(null) } }.onFailure { runOnUiThread { result.error("STORAGE", it.message, null) } }
                 }
                 "addNumber" -> io.execute {
@@ -161,11 +177,29 @@ class MainActivity : FlutterActivity() {
         private const val REQ_PHONE_STATE = 44
         private const val REQ_NOTIFICATIONS = 45
     }
+
+    /**
+     * A rough hint for the UI: whether the current data network is a packet-switched one that
+     * can carry voice over IMS. It cannot prove VoLTE is provisioned, so the UI only uses it to
+     * tailor the advice.
+     */
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun currentMobileNetworkType(): String? {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return null
+        val type = runCatching { getSystemService(android.telephony.TelephonyManager::class.java).dataNetworkType }.getOrDefault(0)
+        return when (type) {
+            13 -> "LTE"
+            20 -> "NR"
+            18 -> "IWLAN"
+            else -> null
+        }
+    }
 }
 
 private fun AppSettings.asMap() = mapOf("screeningEnabled" to screeningEnabled, "selectedMode" to selectedMode,
     "autoReplyEnabled" to autoReplyEnabled, "autoReplyText" to autoReplyText, "selectedSmsSubscriptionId" to selectedSmsSubscriptionId,
-    "callHistoryEnabled" to callHistoryEnabled, "notificationsEnabled" to notificationsEnabled)
+    "callHistoryEnabled" to callHistoryEnabled, "notificationsEnabled" to notificationsEnabled,
+    "confirmBeforeRing" to confirmBeforeRing, "blockStyle" to blockStyle)
 private fun AllowedNumber.asMap() = mapOf("id" to id, "displayName" to displayName, "originalNumber" to originalNumber,
     "normalizedNumber" to normalizedNumber, "enabled" to enabled)
 private fun CallHistory.asMap() = mapOf("id" to id, "phoneNumber" to phoneNumber, "timestamp" to timestamp,

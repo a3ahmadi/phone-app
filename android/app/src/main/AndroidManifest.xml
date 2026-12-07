@@ -3,6 +3,9 @@
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Full-screen "answer this call?" prompt before the phone rings. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <application
         android:label="phone_app"
         android:name="${applicationName}"
@@ -29,6 +32,17 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Pre-ring accept/decline prompt. Own task so it drops on top of the lock screen
+             and never joins the main Flutter task. -->
+        <activity
+            android:name=".telecom.CallDecisionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity="com.example.phone_app.decision"
+            android:theme="@style/DecisionTheme"
+            android:turnScreenOn="true" />
         <service
             android:name=".telecom.SmartCallScreeningService"
             android:exported="true"

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="decision_caption">تماس ورودی</string>
+    <string name="decision_unknown_caller">شماره نامشخص</string>
+    <string name="decision_accept">پاسخ</string>
+    <string name="decision_decline">رد</string>
+    <string name="decision_decline_note">اگر پاسخ ندهید، تماس وصل نمی‌شود.</string>
+    <string name="decision_accept_note">با «پاسخ» اجازه می‌دهید گوشی زنگ بزند؛ خودتان دکمهٔ سبز را می‌زنید.</string>
+    <string name="decision_channel_name">تأیید تماس ورودی</string>
+</resources>

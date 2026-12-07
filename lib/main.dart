@@ -121,6 +121,9 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     final numbers = List<Map>.from(state['numbers'] as List? ?? const []);
     final history = List<Map>.from(state['history'] as List? ?? const []);
     final sims = List<Map>.from(state['subscriptions'] as List? ?? const []);
+    // Tolerate values written by older builds (e.g. a removed style) instead of letting the
+    // dropdown assert on a value that has no matching item.
+    final blockStyle = settings['blockStyle'] == 'SILENT' ? 'SILENT' : 'IMMEDIATE';
     return Scaffold(
       appBar: AppBar(title: const Text('مدیریت تماس')),
       body: RefreshIndicator(
@@ -205,10 +208,102 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
                       settings['selectedMode'] as String? ?? 'NORMAL',
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: blockStyle,
+                    decoration: const InputDecoration(
+                      labelText: 'شیوهٔ قطع تماس بلاک‌شده',
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'IMMEDIATE',
+                        child: Text('فوری رد شود (کمترین قطعی نت)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'SILENT',
+                        child: Text('هیچ‌وقت قطع نشود (بدون بوق)'),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) change({'blockStyle': v});
+                    },
+                  ),
+                  const SizedBox(height: 6),
+                  Text(_blockStyleDescription(blockStyle)),
                   const SizedBox(height: 8),
                   const Text(
-                    'رد تماس تضمین نمی‌کند که اینترنت سیم‌کارت دیگر قطع نشود یا زودتر وصل شود؛ نتیجه به گوشی، مودم و اپراتور بستگی دارد.',
+                    'اندروید نمی‌تواند پیام «در دسترس نیست» اپراتور را جعل کند و قطعی نت پیش از بررسی برنامه رخ می‌دهد؛ این دو گزینه فقط مدت قطعی و شنیدن یا نشنیدن بوق را کنترل می‌کنند.',
                   ),
+                  const SizedBox(height: 8),
+                  Text(
+                    state['mobileNetworkType'] == 'LTE' ||
+                            state['mobileNetworkType'] == 'NR'
+                        ? "شبکهٔ فعلی: ${state['mobileNetworkType']} — اگر «تماس با کیفیت ۴G/۵G (VoLTE/VoNR)» برای این سیم‌کارت فعال باشد، اینترنت هنگام تماس قطع نمی‌شود."
+                        : 'برای اینکه اینترنت هنگام تماس قطع نشود، «تماس با کیفیت ۴G/۵G (VoLTE/VoNR)» را در تنظیمات شبکهٔ سیم‌کارت فعال کنید. این تنها راه واقعی جلوگیری از قطعی نت است.',
+                  ),
+                ],
+              ),
+            ),
+            _card(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'تأیید قبل از زنگ',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('اول از من بپرس، بعد زنگ بزن'),
+                    subtitle: const Text(
+                      'برای هر تماس مجاز، تا ۵ ثانیه یک صفحهٔ پاسخ/رد نمایش داده می‌شود. اگر پاسخ دهید گوشی زنگ می‌زند؛ اگر رد کنید تماس مثل حالت مزاحم نشوید بسته می‌شود.',
+                    ),
+                    value: settings['confirmBeforeRing'] == true,
+                    onChanged: (v) async {
+                      if (v) {
+                        if (state['notificationsGranted'] != true) {
+                          await request('requestNotifications');
+                        }
+                        if (!mounted) return;
+                        if (state['fullScreenIntentAllowed'] != true) {
+                          await _channel.invokeMethod<void>(
+                            'requestFullScreenIntent',
+                          );
+                        }
+                        if (!mounted) return;
+                        await refresh();
+                      }
+                      await change({'confirmBeforeRing': v});
+                    },
+                  ),
+                  if (settings['confirmBeforeRing'] == true) ...[
+                    if (settings['screeningEnabled'] != true)
+                      const Text(
+                        'توجه: تا وقتی «فعال‌سازی غربالگری تماس» خاموش است، این پرسش نمایش داده نمی‌شود.',
+                        style: TextStyle(color: Colors.orange),
+                      ),
+                    _status('اعلان‌ها', state['notificationsGranted'] == true),
+                    _status(
+                      'اجازهٔ نمایش روی صفحه',
+                      state['fullScreenIntentAllowed'] == true,
+                    ),
+                    if (state['fullScreenIntentAllowed'] != true)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: () async {
+                            await _channel.invokeMethod<void>(
+                              'requestFullScreenIntent',
+                            );
+                            await refresh();
+                          },
+                          child: const Text('اجازهٔ نمایش تمام‌صفحه'),
+                        ),
+                      ),
+                    const Text(
+                      'برخی گوشی‌ها اجازهٔ بازشدن خودکار صفحه روی قفل را نمی‌دهند. در آن صورت برای جلوگیری از بی‌صداییِ کامل، تماس به‌صورت عادی زنگ می‌زند.',
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -418,6 +513,10 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     'ALLOWLIST' => 'شماره‌های فعال در فهرست مجاز می‌شوند؛ شماره‌های قابل‌شناسایی دیگر رد می‌شوند. شمارهٔ پنهان یا نامشخص مجاز می‌ماند.',
     'DO_NOT_DISTURB' => 'تماس‌های قابل‌شناسایی رد می‌شوند و شمارهٔ پنهان یا نامشخص مجاز می‌ماند. محدودیت‌های Android و سازنده ممکن است مانع بررسی بعضی تماس‌ها شوند.',
     _ => 'تماس‌ها عادی مدیریت می‌شوند و هیچ قاعده‌ای اعمال نمی‌شود.',
+  };
+  String _blockStyleDescription(String style) => switch (style) {
+    'SILENT' => 'تماس روی گوشی شما زنگ نمی‌زند و هیچ‌وقت هم قطع نمی‌شود؛ تماس‌گیرنده فقط زنگ عادی می‌شنود تا خودش قطع کند یا اپراتور پاسخ‌نداد اعلام کند. هیچ بوقی شنیده نمی‌شود، ولی اینترنت تا پایان زنگ قطع می‌ماند.',
+    _ => 'تماس بلافاصله رد می‌شود: کوتاه‌ترین زمان قطعی اینترنت، ولی ممکن است تماس‌گیرنده یک بوق کوتاه اشغال/قطع بشنود.',
   };
 
   Future<void> addNumber() async {
