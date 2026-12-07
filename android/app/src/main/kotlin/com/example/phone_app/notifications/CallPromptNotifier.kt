@@ -55,7 +55,7 @@ object CallPromptNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val builder = if (Build.VERSION.SDK_INT >= 31) {
+        val notification: Notification = if (Build.VERSION.SDK_INT >= 31) {
             Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(context.getString(R.string.decision_caption))
@@ -73,6 +73,7 @@ object CallPromptNotifier {
                         pending,
                     ),
                 )
+                .build()
         } else {
             NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
@@ -84,8 +85,9 @@ object CallPromptNotifier {
                 .setAutoCancel(false)
                 .setFullScreenIntent(pending, true)
                 .setContentIntent(pending)
+                .build()
         }
-        runCatching { manager.notify(NOTIFICATION_ID, builder.build()) }
+        runCatching { manager.notify(NOTIFICATION_ID, notification) }
     }
 
     fun cancel(context: Context) {
