@@ -12,7 +12,7 @@ import com.example.phone_app.data.CallManagerDatabase
 import com.example.phone_app.data.OperatingMode
 import com.example.phone_app.data.getSettingsOrDefault
 import com.example.phone_app.notifications.CallNotifications
-import com.example.phone_app.notifications.CallPromptNotifier
+
 import com.example.phone_app.sms.AutoReplySender
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
@@ -47,9 +47,9 @@ class SmartCallScreeningService : CallScreeningService() {
             val settings = loadSettings()
             val mode = runCatching { OperatingMode.valueOf(settings.selectedMode) }
                 .getOrDefault(OperatingMode.NORMAL)
-            val allowlist = if (mode == OperatingMode.ALLOWLIST) {
+            val allowlist = if (mode == OperatingMode.ALLOWLIST || mode == OperatingMode.BLOCKLIST) {
                 CallManagerDatabase.get(this).dao().enabledNumbers()
-                    .map { it.normalizedNumber }
+                    .filter { it.listType == mode.name }.map { it.normalizedNumber }
                     .toSet()
             } else emptySet()
             CallPolicyEngine.decide(settings.screeningEnabled, mode, number, allowlist) to settings
@@ -59,25 +59,8 @@ class SmartCallScreeningService : CallScreeningService() {
         }
         val (result, settings) = policy
 
-        // 2) Optional "confirm before ring". Runs inside the same 5 s screening window.
-        var decision = result
-        if (settings != null && settings.screeningEnabled && settings.confirmBeforeRing &&
-            result.decision == CallDecision.ALLOW
-        ) {
-            // Reserve the last ~250 ms for respondToCall itself.
-            val remaining = deadline - SystemClock.elapsedRealtime() - RESPONSE_RESERVE_MS
-            if (remaining >= MIN_PROMPT_MS) {
-                decision = askBeforeRing(number, minOf(PROMPT_WINDOW_MS, remaining))
-            } else {
-                // No time left worth showing a prompt: let the call ring normally rather
-                // than dropping it without ever asking.
-                Log.w(TAG, "Skipping pre-ring prompt: only ${remaining}ms left in the window")
-            }
-        }
-
-        // 3) How the call is ended (decided before the follow-up so history/SMS know).
-        val style = runCatching { BlockStyle.valueOf(settings?.blockStyle ?: BlockStyle.IMMEDIATE.name) }
-            .getOrDefault(BlockStyle.IMMEDIATE)
+        val decision = result
+        val style = BlockStyle.IMMEDIATE
         val rejected = decision.decision == CallDecision.REJECT
         val action = BlockingStrategy.actionFor(rejected, style)
         Log.i(TAG, "Screened incoming call: decision=${decision.decision}, reason=${decision.reason}, style=$style")
@@ -117,48 +100,6 @@ class SmartCallScreeningService : CallScreeningService() {
     private fun loadSettings() = CompletableFuture.supplyAsync({
         CallManagerDatabase.get(this).dao().getSettingsOrDefault()
     }, screeningIo).get(1200, TimeUnit.MILLISECONDS)
-
-    /**
-     * Shows the pre-ring prompt and waits (bounded) for the answer.
-     *
-     * The prompt is posted as a full-screen notification *and* started directly. A screening
-     * service is not reliably allowed to launch activities from the background (Android 15+
-     * blocks it even for the call-screening role), while a full-screen intent is the one path
-     * the platform guarantees; whichever lands first wins.
-     *
-     * If nothing reached the screen at all, the call is allowed rather than leaving the caller
-     * in silence for five seconds. If the prompt *was* visible and the user ignored it, the
-     * call is blocked - which is exactly what the feature is for.
-     */
-    private fun askBeforeRing(number: String?, windowMs: Long): PolicyResult {
-        val session = CallDecisionBridge.begin(number, windowMs)
-        CallPromptNotifier.show(this, number, windowMs)
-        try {
-            val launch = Intent(this, CallDecisionActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                .putExtra(CallDecisionActivity.EXTRA_NUMBER, number)
-                .putExtra(CallDecisionActivity.EXTRA_WINDOW_MS, windowMs)
-            startActivity(launch)
-        } catch (error: Exception) {
-            Log.w(TAG, "Could not start the pre-ring prompt activity", error)
-        }
-
-        // Give the prompt a few extra milliseconds to close itself after the countdown, but
-        // never wait beyond its own deadline by much.
-        val accepted = try {
-            session.decision.get(windowMs + PROMPT_GRACE_MS, TimeUnit.MILLISECONDS)
-        } catch (_: Exception) {
-            false
-        } finally {
-            CallDecisionBridge.clear(session)
-            CallPromptNotifier.cancel(this)
-        }
-        return when {
-            accepted -> PolicyResult(CallDecision.ALLOW, "user_accepted")
-            !session.promptShown -> PolicyResult(CallDecision.ALLOW, "confirm_prompt_not_visible")
-            else -> PolicyResult(CallDecision.REJECT, "user_declined")
-        }
-    }
 
     override fun onDestroy() {
         io.shutdown()

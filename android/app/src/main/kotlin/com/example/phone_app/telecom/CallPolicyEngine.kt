@@ -9,8 +9,8 @@ object IranianPhoneNumber {
     fun normalize(input: String): String? {
         val digits = input.trim().mapNotNull { char ->
             when (char) {
-                in '۰'..'۹' -> ('0'.code + (char.code - '۰'.code)).toChar()
-                in '٠'..'٩' -> ('0'.code + (char.code - '٠'.code)).toChar()
+                in '\u06F0'..'\u06F9' -> ('0'.code + (char.code - '\u06F0'.code)).toChar()
+                in '\u0660'..'\u0669' -> ('0'.code + (char.code - '\u0660'.code)).toChar()
                 else -> char.takeIf(Char::isDigit)
             }
         }.joinToString("")
@@ -30,6 +30,7 @@ object CallPolicyEngine {
         if (mode == OperatingMode.NORMAL) return PolicyResult(CallDecision.ALLOW, "normal_mode")
         if (caller.isNullOrBlank()) return PolicyResult(CallDecision.ALLOW, "caller_unavailable")
         return when (mode) {
+            OperatingMode.BLOCKLIST -> if (IranianPhoneNumber.normalize(caller) in allowlist) PolicyResult(CallDecision.REJECT, "blocklist_match") else PolicyResult(CallDecision.ALLOW, "not_in_blocklist")
             OperatingMode.NORMAL -> PolicyResult(CallDecision.ALLOW, "normal_mode")
             OperatingMode.DO_NOT_DISTURB -> PolicyResult(CallDecision.REJECT, "do_not_disturb")
             OperatingMode.ALLOWLIST -> if (IranianPhoneNumber.normalize(caller)?.let { it in allowlist } == true) {

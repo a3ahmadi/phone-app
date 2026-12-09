@@ -2,18 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 void main() => runApp(const CallManagerApp());
-
-const _channel = MethodChannel('com.example.phone_app/call_manager');
+const channel = MethodChannel('com.example.phone_app/call_manager');
 
 class CallManagerApp extends StatelessWidget {
   const CallManagerApp({super.key});
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'مدیریت تماس',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff176b67)),
       useMaterial3: true,
+      scaffoldBackgroundColor: const Color(0xfff2f2f7),
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff007aff)),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Color(0xfff2f2f7),
+        surfaceTintColor: Colors.transparent,
+      ),
     ),
     home: const Directionality(
       textDirection: TextDirection.rtl,
@@ -29,12 +32,12 @@ class Dashboard extends StatefulWidget {
 }
 
 class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
-  Map<String, dynamic> state = {};
-  bool loading = true;
+  Map state = {};
+  int tab = 0;
+  String list = 'ALLOWLIST';
+  String query = '';
   String? error;
-  Map<String, dynamic> get settings =>
-      Map<String, dynamic>.from(state['settings'] as Map? ?? {});
-
+  Map get settings => state['settings'] as Map? ?? {};
   @override
   void initState() {
     super.initState();
@@ -49,580 +52,431 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState lifecycleState) {
-    // Re-read permissions/role whenever the user returns to the app (e.g. after
-    // granting a permission or the call-screening role in system settings).
-    if (lifecycleState == AppLifecycleState.resumed) refresh();
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed) refresh();
+  }
+
+  Future<dynamic> invoke(String method, [dynamic args]) async {
+    try {
+      return await channel.invokeMethod(method, args);
+    } on PlatformException catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message ?? 'خطا')));
+    } on MissingPluginException {
+      if (mounted) setState(() => error = 'این برنامه به اندروید نیاز دارد');
+    }
   }
 
   Future<void> refresh() async {
-    try {
-      final value = await _channel.invokeMapMethod<String, dynamic>('getState');
-      if (mounted)
-        setState(() {
-          state = value ?? {};
-          loading = false;
-          error = null;
-        });
-    } on PlatformException catch (e) {
-      if (mounted)
-        setState(() {
-          loading = false;
-          error = e.message ?? 'خطا در خواندن داده‌ها';
-        });
-    } on MissingPluginException {
-      if (mounted)
-        setState(() {
-          loading = false;
-          error = 'این قابلیت فقط در نسخهٔ Android در دسترس است.';
-        });
-    }
+    final value = await invoke('getState');
+    if (mounted) setState(() => state = value as Map? ?? {});
   }
 
-  Future<void> change(Map<String, dynamic> values) async {
-    final next = {...settings, ...values};
-    await _channel.invokeMethod<void>('setSettings', next);
+  Future<void> change(Map values) async {
+    await invoke('setSettings', {...settings, ...values});
     await refresh();
   }
 
-  Future<void> request(String method) async {
-    try {
-      // The native side now completes this call only after the user answers the
-      // system dialog, so we can refresh and get the real result immediately.
-      await _channel.invokeMethod<bool>(method);
-    } on PlatformException catch (_) {
-      // Ignore; refresh below reflects the actual permission state.
-    }
+  Future<void> permission(String method) async {
+    await invoke(method);
     await refresh();
   }
 
-  Future<void> requestRole() async {
-    bool granted = false;
-    try {
-      granted = await _channel.invokeMethod<bool>('requestRole') ?? false;
-    } on PlatformException catch (_) {}
-    if (!mounted) return;
-    await refresh();
-    if (!granted && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'نقش غربالگری اعطا نشد. از «تنظیمات ← برنامه‌های پیش‌فرض ← غربالگری تماس» فعالش کنید.',
-          ),
-        ),
-      );
-    }
-  }
-
+  Widget group(List<Widget> children) => Container(
+    margin: const EdgeInsets.only(bottom: 24),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(22),
+    ),
+    child: Material(color: Colors.white, borderRadius: BorderRadius.circular(22), clipBehavior: Clip.antiAlias, child: Column(children: children)),
+  );
+  Widget empty(String text, IconData icon) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 64),
+    child: Center(
+      child: Column(
+        children: [
+          Icon(icon, size: 54, color: Colors.blueGrey.shade200),
+          const SizedBox(height: 16),
+          Text(text, style: const TextStyle(color: Colors.grey)),
+        ],
+      ),
+    ),
+  );
   @override
   Widget build(BuildContext context) {
-    if (loading)
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    final numbers = List<Map>.from(state['numbers'] as List? ?? const []);
-    final history = List<Map>.from(state['history'] as List? ?? const []);
-    final sims = List<Map>.from(state['subscriptions'] as List? ?? const []);
-    // Tolerate values written by older builds (e.g. a removed style) instead of letting the
-    // dropdown assert on a value that has no matching item.
-    final blockStyle = settings['blockStyle'] == 'SILENT' ? 'SILENT' : 'IMMEDIATE';
+    final numbers = (state['numbers'] as List? ?? [])
+        .where((n) => (n['listType'] ?? 'ALLOWLIST') == list)
+        .toList();
+    final history = state['history'] as List? ?? [];
     return Scaffold(
-      appBar: AppBar(title: const Text('مدیریت تماس')),
+      appBar: AppBar(
+        title: Text(
+          ['تلفن', 'اخیر', 'مخاطبین', 'پیامک'][tab],
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 30),
+        ),
+        actions: [
+          if (tab == 2)
+            IconButton(
+              onPressed: add,
+              icon: const Icon(Icons.add_circle_outline),
+            ),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: tab,
+        onDestinationSelected: (v) => setState(() => tab = v),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.phone_outlined),
+            label: 'تلفن',
+          ),
+          NavigationDestination(icon: Icon(Icons.history), label: 'اخیر'),
+          NavigationDestination(
+            icon: Icon(Icons.people_outline),
+            label: 'مخاطبین',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.chat_bubble_outline),
+            label: 'پیامک',
+          ),
+        ],
+      ),
       body: RefreshIndicator(
         onRefresh: refresh,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(20),
           children: [
-            if (error != null)
-              _card(Text(error!, style: const TextStyle(color: Colors.red))),
-            _card(
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'وضعیت برنامه',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('فعال‌سازی غربالگری تماس'),
-                    subtitle: const Text(
-                      'در حالت خاموش، تماس‌ها عادی مدیریت می‌شوند.',
-                    ),
-                    value: settings['screeningEnabled'] == true,
-                    onChanged: (v) => change({'screeningEnabled': v}),
-                  ),
-                  _status('نقش غربالگری تماس', state['roleHeld'] == true),
-                  if (state['roleHeld'] != true) ...[
-                    const Text(
-                      'برای فعال‌سازی، به «تنظیمات ← برنامه‌های پیش‌فرض ← غربالگری تماس» بروید و این برنامه را انتخاب کنید.',
-                    ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: () => requestRole(),
-                        child: const Text('درخواست نقش از Android'),
-                      ),
-                    ),
-                  ],
-                  _status('دسترسی مخاطبان', state['contactsGranted'] == true),
-                  const Text(
-                    'این دسترسی لازم است تا Android تماس مخاطبان ذخیره‌شده را نیز برای بررسی به برنامه تحویل دهد.',
-                  ),
-                  if (state['contactsGranted'] != true)
-                    TextButton(
-                      onPressed: () => request('requestContacts'),
-                      child: const Text('درخواست دسترسی مخاطبان'),
-                    ),
-                ],
+            if (error != null) Text(error!),
+            if (tab == 0) ...[
+              const SizedBox(height: 16),
+              const Icon(
+                Icons.phone_in_talk_rounded,
+                size: 72,
+                color: Color(0xff007aff),
               ),
-            ),
-            _card(
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'حالت تماس',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              const SizedBox(height: 24),
+              group([
+                SwitchListTile.adaptive(
+                  title: const Text('غربالگری تماس'),
+                  value: settings['screeningEnabled'] == true,
+                  onChanged: (v) async {
+                    if (v && state['roleHeld'] != true)
+                      await permission('requestRole');
+                    if (v && state['contactsGranted'] != true)
+                      await permission('requestContacts');
+                    await change({'screeningEnabled': v});
+                  },
+                ),
+                for (final mode in [
+                  ('NORMAL', 'عادی', Icons.phone_outlined),
+                  ('ALLOWLIST', 'فقط مجازها', Icons.verified_user_outlined),
+                  ('BLOCKLIST', 'بلاک‌لیست', Icons.block),
+                ])
+                  ListTile(
+                    leading: Icon(mode.$3, color: const Color(0xff007aff)),
+                    title: Text(mode.$2),
+                    trailing: settings['selectedMode'] == mode.$1
+                        ? const Icon(Icons.check, color: Colors.blue)
+                        : null,
+                    onTap: () => change({'selectedMode': mode.$1}),
                   ),
-                  DropdownButtonFormField<String>(
-                    initialValue:
-                        settings['selectedMode'] as String? ?? 'NORMAL',
-                    decoration: const InputDecoration(labelText: 'حالت فعلی'),
-                    items: const [
-                      DropdownMenuItem(value: 'NORMAL', child: Text('عادی')),
-                      DropdownMenuItem(
-                        value: 'ALLOWLIST',
-                        child: Text('فقط فهرست مجاز'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'DO_NOT_DISTURB',
-                        child: Text('رد تماس (مزاحم نشوید)'),
-                      ),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) change({'selectedMode': v});
-                    },
+              ]),
+              if (state['roleHeld'] != true)
+                group([
+                  ListTile(
+                    title: const Text('فعال‌سازی دسترسی تماس'),
+                    trailing: const Icon(Icons.chevron_left),
+                    onTap: () => permission('requestRole'),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _modeDescription(
-                      settings['selectedMode'] as String? ?? 'NORMAL',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: blockStyle,
-                    decoration: const InputDecoration(
-                      labelText: 'شیوهٔ قطع تماس بلاک‌شده',
-                    ),
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'IMMEDIATE',
-                        child: Text('فوری رد شود (کمترین قطعی نت)'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'SILENT',
-                        child: Text('هیچ‌وقت قطع نشود (بدون بوق)'),
-                      ),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) change({'blockStyle': v});
-                    },
-                  ),
-                  const SizedBox(height: 6),
-                  Text(_blockStyleDescription(blockStyle)),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'اندروید نمی‌تواند پیام «در دسترس نیست» اپراتور را جعل کند و قطعی نت پیش از بررسی برنامه رخ می‌دهد؛ این دو گزینه فقط مدت قطعی و شنیدن یا نشنیدن بوق را کنترل می‌کنند.',
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    state['mobileNetworkType'] == 'LTE' ||
-                            state['mobileNetworkType'] == 'NR'
-                        ? "شبکهٔ فعلی: ${state['mobileNetworkType']} — اگر «تماس با کیفیت ۴G/۵G (VoLTE/VoNR)» برای این سیم‌کارت فعال باشد، اینترنت هنگام تماس قطع نمی‌شود."
-                        : 'برای اینکه اینترنت هنگام تماس قطع نشود، «تماس با کیفیت ۴G/۵G (VoLTE/VoNR)» را در تنظیمات شبکهٔ سیم‌کارت فعال کنید. این تنها راه واقعی جلوگیری از قطعی نت است.',
-                  ),
+                ]),
+            ],
+            if (tab == 1) ...[
+              if (history.isEmpty) empty('هنوز تماسی ثبت نشده', Icons.history),
+              for (final h in history) historyRow(h),
+            ],
+            if (tab == 2) ...[
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'ALLOWLIST', label: Text('مجازها')),
+                  ButtonSegment(value: 'BLOCKLIST', label: Text('غیرمجازها')),
                 ],
+                selected: {list},
+                onSelectionChanged: (v) => setState(() => list = v.first),
               ),
-            ),
-            _card(
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'تأیید قبل از زنگ',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('اول از من بپرس، بعد زنگ بزن'),
-                    subtitle: const Text(
-                      'برای هر تماس مجاز، تا ۵ ثانیه یک صفحهٔ پاسخ/رد نمایش داده می‌شود. اگر پاسخ دهید گوشی زنگ می‌زند؛ اگر رد کنید تماس مثل حالت مزاحم نشوید بسته می‌شود.',
+              const SizedBox(height: 20),
+              if (numbers.isEmpty)
+                empty('افزودن از مخاطبین یا شماره جدید', Icons.person_add_alt),
+              group([
+                for (final n in numbers)
+                  ListTile(
+                    leading: CircleAvatar(
+                      child: Text(
+                        (n['displayName'] as String? ?? '').isEmpty
+                            ? '#'
+                            : n['displayName'][0],
+                      ),
                     ),
-                    value: settings['confirmBeforeRing'] == true,
-                    onChanged: (v) async {
-                      if (v) {
-                        if (state['notificationsGranted'] != true) {
-                          await request('requestNotifications');
-                        }
-                        if (!mounted) return;
-                        if (state['fullScreenIntentAllowed'] != true) {
-                          await _channel.invokeMethod<void>(
-                            'requestFullScreenIntent',
-                          );
-                        }
-                        if (!mounted) return;
-                        await refresh();
-                      }
-                      await change({'confirmBeforeRing': v});
-                    },
-                  ),
-                  if (settings['confirmBeforeRing'] == true) ...[
-                    if (settings['screeningEnabled'] != true)
-                      const Text(
-                        'توجه: تا وقتی «فعال‌سازی غربالگری تماس» خاموش است، این پرسش نمایش داده نمی‌شود.',
-                        style: TextStyle(color: Colors.orange),
-                      ),
-                    _status('اعلان‌ها', state['notificationsGranted'] == true),
-                    _status(
-                      'اجازهٔ نمایش روی صفحه',
-                      state['fullScreenIntentAllowed'] == true,
+                    title: Text(
+                      n['displayName'] == ''
+                          ? n['originalNumber']
+                          : n['displayName'],
                     ),
-                    if (state['fullScreenIntentAllowed'] != true)
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          onPressed: () async {
-                            await _channel.invokeMethod<void>(
-                              'requestFullScreenIntent',
-                            );
-                            await refresh();
-                          },
-                          child: const Text('اجازهٔ نمایش تمام‌صفحه'),
-                        ),
+                    subtitle: Text(n['originalNumber']),
+                    onTap: () => manual(n),
+                    trailing: IconButton(
+                      icon: const Icon(
+                        Icons.remove_circle_outline,
+                        color: Colors.redAccent,
                       ),
-                    const Text(
-                      'برخی گوشی‌ها اجازهٔ بازشدن خودکار صفحه روی قفل را نمی‌دهند. در آن صورت برای جلوگیری از بی‌صداییِ کامل، تماس به‌صورت عادی زنگ می‌زند.',
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            _card(
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          'فهرست مجاز',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      Text('${numbers.length}'),
-                      IconButton(
-                        onPressed: addNumber,
-                        icon: const Icon(Icons.add),
-                      ),
-                    ],
-                  ),
-                  if (numbers.isEmpty) const Text('شماره‌ای اضافه نشده است.'),
-                  ...numbers.map(
-                    (n) => SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: GestureDetector(
-                        onTap: () => editNumber(n),
-                        child: Text(
-                          (n['displayName'] as String?)?.isNotEmpty == true
-                              ? n['displayName'] as String
-                              : n['originalNumber'] as String? ?? '',
-                        ),
-                      ),
-                      subtitle: Text(n['normalizedNumber'] as String? ?? ''),
-                      value: n['enabled'] == true,
-                      onChanged: (v) async {
-                        await _channel.invokeMethod<void>('setNumberEnabled', {
-                          'id': n['id'],
-                          'enabled': v,
-                        });
+                      onPressed: () async {
+                        await invoke('deleteNumber', n['id']);
                         await refresh();
                       },
-                      secondary: IconButton(
-                        icon: const Icon(Icons.delete_outline),
-                        onPressed: () async {
-                          await _channel.invokeMethod<void>(
-                            'deleteNumber',
-                            n['id'],
-                          );
-                          await refresh();
-                        },
-                      ),
                     ),
                   ),
-                ],
-              ),
-            ),
-            _card(
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'پاسخ خودکار پیامکی',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('ارسال پیامک پس از رد تماس'),
-                    value: settings['autoReplyEnabled'] == true,
-                    onChanged: (v) async {
-                      final messenger = ScaffoldMessenger.of(context);
-                      if (v && state['smsGranted'] != true) {
-                        await request('requestSmsPermission');
-                        if (!mounted) return;
-                        if (state['smsGranted'] != true) {
-                          messenger.showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'بدون مجوز ارسال پیامک، پاسخ خودکار ارسال نمی‌شود.',
-                              ),
-                            ),
-                          );
-                        }
-                      }
-                      await change({'autoReplyEnabled': v});
-                    },
-                  ),
-                  TextFormField(
-                    initialValue: settings['autoReplyText'] as String? ?? '',
-                    decoration: const InputDecoration(labelText: 'متن پیامک'),
-                    onFieldSubmitted: (v) => change({'autoReplyText': v}),
-                  ),
-                  if (sims.isNotEmpty)
-                    DropdownButtonFormField<int?>(
-                      initialValue:
-                          settings['selectedSmsSubscriptionId'] as int?,
-                      decoration: const InputDecoration(
-                        labelText: 'سیم‌کارت ارسال',
-                      ),
-                      items: [
-                        const DropdownMenuItem(
-                          value: null,
-                          child: Text('سیم پیش‌فرض Android'),
-                        ),
-                        ...sims.map(
-                          (s) => DropdownMenuItem<int?>(
-                            value: s['id'] as int,
-                            child: Text(s['label'] as String),
-                          ),
-                        ),
-                      ],
-                      onChanged: (v) =>
-                          change({'selectedSmsSubscriptionId': v}),
-                    ),
-                  if (sims.isNotEmpty &&
-                      settings['selectedSmsSubscriptionId'] == null)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 8),
-                      child: Text(
-                        'برای ارسال مطمئن پیامک (خصوصاً در گوشی دو سیم‌کارته یا وقتی این برنامه پیامک پیش‌فرض نیست) یک سیم‌کارت را انتخاب کنید.',
-                      ),
-                    ),
-                  if (state['phoneStateGranted'] != true)
-                    TextButton(
-                      onPressed: () => request('requestPhoneState'),
-                      child: const Text('دسترسی برای نمایش سیم‌کارت‌ها'),
-                    ),
-                  if (state['smsGranted'] != true)
-                    const Text('ارسال پیامک تا زمان اعطای مجوز در دسترس نیست.'),
-                ],
-              ),
-            ),
-            _card(
-              Column(
-                children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('ثبت تاریخچه تماس'),
-                    value: settings['callHistoryEnabled'] != false,
-                    onChanged: (v) => change({'callHistoryEnabled': v}),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('اعلان‌های برنامه'),
-                    value: settings['notificationsEnabled'] != false,
-                    onChanged: (v) async {
-                      if (v) await request('requestNotifications');
-                      await change({'notificationsEnabled': v});
-                    },
-                  ),
-                ],
-              ),
-            ),
-            if (settings['callHistoryEnabled'] != false)
-              _card(
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'فعالیت‌های اخیر',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    if (history.isEmpty)
-                      const Text('هنوز رویدادی ثبت نشده است.'),
-                    ...history
-                        .take(10)
-                        .map(
-                          (h) => ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(
-                              '${h['decision']} · ${h['phoneNumber'] ?? 'شماره نامشخص'}',
-                            ),
-                            subtitle: Text(
-                              '${h['reason']} · پیامک: ${h['smsResult'] ?? '—'}',
-                            ),
-                          ),
-                        ),
-                  ],
+              ]),
+            ],
+            if (tab == 3) ...[
+              group([
+                SwitchListTile.adaptive(
+                  title: const Text('پاسخ خودکار پیامکی'),
+                  value: settings['autoReplyEnabled'] == true,
+                  onChanged: (v) async {
+                    if (v && state['smsGranted'] != true)
+                      await permission('requestSmsPermission');
+                    if (v && state['smsGranted'] != true) return;
+                    await change({'autoReplyEnabled': v});
+                  },
                 ),
-              ),
+                ListTile(
+                  title: const Text('متن پیام'),
+                  subtitle: Text(settings['autoReplyText'] ?? ''),
+                  trailing: const Icon(Icons.edit_outlined),
+                  onTap: editSms,
+                ),
+              ]),
+              group([
+                for (final sim in state['subscriptions'] as List? ?? [])
+                  RadioListTile<int>(
+                    title: Text(sim['label']),
+                    value: sim['id'],
+                    groupValue: settings['selectedSmsSubscriptionId'],
+                    onChanged: (v) => change({'selectedSmsSubscriptionId': v}),
+                  ),
+                if (state['phoneStateGranted'] != true)
+                  ListTile(
+                    title: const Text('انتخاب سیم‌کارت'),
+                    onTap: () => permission('requestPhoneState'),
+                  ),
+              ]),
+            ],
           ],
         ),
       ),
     );
   }
 
-  Widget _card(Widget child) => Card(
-    margin: const EdgeInsets.only(bottom: 12),
-    child: Padding(padding: const EdgeInsets.all(16), child: child),
-  );
-  Widget _status(String label, bool ok) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    leading: Icon(
-      ok ? Icons.check_circle : Icons.error_outline,
-      color: ok ? Colors.green : Colors.orange,
-    ),
-    title: Text('$label: ${ok ? 'فعال' : 'نیازمند تنظیم'}'),
-  );
-  String _modeDescription(String mode) => switch (mode) {
-    'ALLOWLIST' => 'شماره‌های فعال در فهرست مجاز می‌شوند؛ شماره‌های قابل‌شناسایی دیگر رد می‌شوند. شمارهٔ پنهان یا نامشخص مجاز می‌ماند.',
-    'DO_NOT_DISTURB' => 'تماس‌های قابل‌شناسایی رد می‌شوند و شمارهٔ پنهان یا نامشخص مجاز می‌ماند. محدودیت‌های Android و سازنده ممکن است مانع بررسی بعضی تماس‌ها شوند.',
-    _ => 'تماس‌ها عادی مدیریت می‌شوند و هیچ قاعده‌ای اعمال نمی‌شود.',
-  };
-  String _blockStyleDescription(String style) => switch (style) {
-    'SILENT' => 'تماس روی گوشی شما زنگ نمی‌زند و هیچ‌وقت هم قطع نمی‌شود؛ تماس‌گیرنده فقط زنگ عادی می‌شنود تا خودش قطع کند یا اپراتور پاسخ‌نداد اعلام کند. هیچ بوقی شنیده نمی‌شود، ولی اینترنت تا پایان زنگ قطع می‌ماند.',
-    _ => 'تماس بلافاصله رد می‌شود: کوتاه‌ترین زمان قطعی اینترنت، ولی ممکن است تماس‌گیرنده یک بوق کوتاه اشغال/قطع بشنود.',
-  };
-
-  Future<void> addNumber() async {
-    final phone = TextEditingController();
-    final name = TextEditingController();
-    final values = await showDialog<List<String>>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('افزودن شماره'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: name,
-              decoration: const InputDecoration(labelText: 'نام (اختیاری)'),
-            ),
-            TextField(
-              controller: phone,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(
-                labelText: 'شماره موبایل ایران',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('انصراف'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, [name.text, phone.text]),
-            child: const Text('ذخیره'),
-          ),
-        ],
-      ),
-    );
-    if (values != null && values[1].trim().isNotEmpty) {
-      try {
-        await _channel.invokeMethod<void>('addNumber', {
-          'name': values[0],
-          'number': values[1],
-        });
-        await refresh();
-      } on PlatformException catch (e) {
-        if (mounted)
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(e.message ?? 'شماره معتبر نیست')),
-          );
+  Widget historyRow(Map h) {
+    final rejected = h['decision'] == 'REJECT';
+    final time = DateTime.fromMillisecondsSinceEpoch(
+      h['timestamp'] as int? ?? 0,
+    ).toLocal();
+    String name = h['phoneNumber'] ?? 'ناشناس';
+    for (final n in state['numbers'] as List? ?? []) {
+      if (n['originalNumber'] == name || n['normalizedNumber'] == name) {
+        if (n['displayName'] != '') name = n['displayName'];
       }
     }
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(vertical: 6),
+      leading: CircleAvatar(
+        backgroundColor: rejected
+            ? const Color(0xffffecec)
+            : const Color(0xffe5f1ff),
+        child: Icon(
+          rejected ? Icons.call_missed : Icons.call_received,
+          color: rejected ? Colors.red : Colors.blue,
+        ),
+      ),
+      title: Text(
+        name,
+        style: TextStyle(
+          fontWeight: FontWeight.w600,
+          color: rejected ? Colors.red : null,
+        ),
+      ),
+      subtitle: Text(
+        '${rejected ? 'مسدودشده' : 'ورودی'}${h['smsResult'] == null ? '' : ' · پیامک: ${h['smsResult']}'}',
+      ),
+      trailing: Text(
+        '${time.month}/${time.day}\n${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
+        textAlign: TextAlign.center,
+        style: const TextStyle(color: Colors.grey, fontSize: 12),
+      ),
+    );
   }
 
-  Future<void> editNumber(Map number) async {
-    final phone = TextEditingController(
-      text: number['originalNumber'] as String? ?? '',
-    );
-    final name = TextEditingController(
-      text: number['displayName'] as String? ?? '',
-    );
-    final values = await showDialog<List<String>>(
+  Future<void> editSms() async {
+    final c = TextEditingController(text: settings['autoReplyText']);
+    final text = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('ویرایش شماره'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: name,
-              decoration: const InputDecoration(labelText: 'نام (اختیاری)'),
-            ),
-            TextField(
-              controller: phone,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(
-                labelText: 'شماره موبایل ایران',
-              ),
-            ),
-          ],
-        ),
+      builder: (ctx) => AlertDialog(
+        title: const Text('متن پیامک'),
+        content: TextField(controller: c, maxLines: 4),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(ctx),
             child: const Text('انصراف'),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, [name.text, phone.text]),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, c.text),
             child: const Text('ذخیره'),
           ),
         ],
       ),
     );
-    if (values != null) {
-      try {
-        await _channel.invokeMethod<void>('editNumber', {
-          'id': number['id'],
-          'name': values[0],
-          'number': values[1],
+    if (text != null) await change({'autoReplyText': text});
+    c.dispose();
+  }
+
+  Future<void> manual([Map? n]) async {
+    final name = TextEditingController(text: n?['displayName']);
+    final phone = TextEditingController(text: n?['originalNumber']);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(n == null ? 'شماره جدید' : 'ویرایش مخاطب'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: name,
+              decoration: const InputDecoration(labelText: 'نام'),
+            ),
+            TextField(
+              controller: phone,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(labelText: 'شماره موبایل'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('انصراف'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('ذخیره'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true) {
+      await invoke(n == null ? 'addNumber' : 'editNumber', {
+        'id': n?['id'],
+        'name': name.text,
+        'number': phone.text,
+        'listType': list,
+      });
+      await refresh();
+    }
+    name.dispose();
+    phone.dispose();
+  }
+
+  Future<void> add() async {
+    final choice = await showModalBottomSheet<int>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.contacts_outlined),
+              title: const Text('انتخاب از مخاطبین'),
+              onTap: () => Navigator.pop(ctx, 0),
+            ),
+            ListTile(
+              leading: const Icon(Icons.dialpad),
+              title: const Text('ورود دستی'),
+              onTap: () => Navigator.pop(ctx, 1),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == 1) {
+      await manual();
+      return;
+    }
+    if (choice != 0) return;
+    if (state['contactsGranted'] != true) await permission('requestContacts');
+    if (state['contactsGranted'] != true) return;
+    final contacts = await invoke('getContacts') as List? ?? [];
+    if (!mounted) return;
+    final selected = <int>{};
+    String search = '';
+    final done = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(ctx).height * .85,
+            child: Column(
+              children: [
+                ListTile(
+                  title: const Text('انتخاب مخاطبین'),
+                  trailing: TextButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: Text('افزودن (${selected.length})'),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: TextField(
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      hintText: 'جستجو',
+                    ),
+                    onChanged: (v) => update(() => search = v),
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: contacts.length,
+                    itemBuilder: (ctx, i) {
+                      final c = contacts[i];
+                      if (!'${c['name']} ${c['number']}'.contains(search))
+                        return const SizedBox.shrink();
+                      return CheckboxListTile(
+                        title: Text(c['name']),
+                        subtitle: Text(c['number']),
+                        value: selected.contains(i),
+                        onChanged: (v) => update(
+                          () =>
+                              v == true ? selected.add(i) : selected.remove(i),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (done == true) {
+      for (final i in selected) {
+        await invoke('addNumber', {
+          ...Map<String, dynamic>.from(contacts[i]),
+          'listType': list,
         });
-        await refresh();
-      } on PlatformException catch (e) {
-        if (mounted)
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(e.message ?? 'شماره معتبر نیست')),
-          );
       }
+      await refresh();
     }
   }
 }

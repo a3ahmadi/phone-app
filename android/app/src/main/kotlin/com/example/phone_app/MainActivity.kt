@@ -47,23 +47,25 @@ class MainActivity : FlutterActivity() {
                 "requestContacts" -> requestPermission(Manifest.permission.READ_CONTACTS, REQ_CONTACTS, result)
                 "requestSmsPermission" -> requestPermission(Manifest.permission.SEND_SMS, REQ_SMS, result)
                 "requestPhoneState" -> requestPermission(Manifest.permission.READ_PHONE_STATE, REQ_PHONE_STATE, result)
-                "requestFullScreenIntent" -> {
-                    if (Build.VERSION.SDK_INT >= 34) {
-                        runCatching {
-                            startActivity(Intent(
-                                android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
-                                android.net.Uri.parse("package:$packageName"),
-                            ))
-                        }
-                    }
-                    result.success(true)
-                }
                 "requestNotifications" -> {
                     if (Build.VERSION.SDK_INT >= 33) {
                         requestPermission(Manifest.permission.POST_NOTIFICATIONS, REQ_NOTIFICATIONS, result)
                     } else {
                         result.success(true)
                     }
+                }
+                "getContacts" -> io.execute {
+                    runCatching {
+                        val rows = mutableListOf<Map<String, String>>()
+                        val phone = android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+                        contentResolver.query(phone, arrayOf("display_name", "data1"), null, null, "display_name ASC")?.use { cursor ->
+                            while (cursor.moveToNext()) {
+                                val number = cursor.getString(1) ?: continue
+                                if (IranianPhoneNumber.normalize(number) != null) rows.add(mapOf("name" to (cursor.getString(0) ?: ""), "number" to number))
+                            }
+                        }
+                        rows.distinctBy { IranianPhoneNumber.normalize(it["number"]!!) }
+                    }.onSuccess { runOnUiThread { result.success(it) } }.onFailure { runOnUiThread { result.error("CONTACTS", it.message, null) } }
                 }
                 "getState" -> io.execute {
                     runCatching {
@@ -80,7 +82,6 @@ class MainActivity : FlutterActivity() {
                             "smsGranted" to (ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED),
                             "phoneStateGranted" to (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED),
                             "notificationsGranted" to (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED),
-                            "fullScreenIntentAllowed" to com.example.phone_app.notifications.CallPromptNotifier.canShowFullScreen(this),
                             "mobileNetworkType" to currentMobileNetworkType(),
                             "numbers" to dao.allNumbers().map { it.asMap() }, "history" to dao.recentHistory().map { it.asMap() }, "subscriptions" to sims)
                     }.onSuccess { runOnUiThread { result.success(it) } }.onFailure { runOnUiThread { result.error("STORAGE", it.message, null) } }
@@ -98,8 +99,8 @@ class MainActivity : FlutterActivity() {
                             selectedSmsSubscriptionId = (args["selectedSmsSubscriptionId"] as? Number)?.toInt(),
                             callHistoryEnabled = args["callHistoryEnabled"] as? Boolean ?: old.callHistoryEnabled,
                             notificationsEnabled = args["notificationsEnabled"] as? Boolean ?: old.notificationsEnabled,
-                            confirmBeforeRing = args["confirmBeforeRing"] as? Boolean ?: old.confirmBeforeRing,
-                            blockStyle = args["blockStyle"] as? String ?: old.blockStyle))
+                            confirmBeforeRing = false,
+                            blockStyle = "IMMEDIATE"))
                     }.onSuccess { runOnUiThread { result.success(null) } }.onFailure { runOnUiThread { result.error("STORAGE", it.message, null) } }
                 }
                 "addNumber" -> io.execute {
@@ -107,7 +108,9 @@ class MainActivity : FlutterActivity() {
                         val args = call.arguments as Map<*, *>
                         val original = args["number"] as String
                         val normalized = IranianPhoneNumber.normalize(original) ?: error("Enter a valid Iranian mobile number")
-                        CallManagerDatabase.get(this).dao().addNumber(AllowedNumber(displayName = args["name"] as? String ?: "", originalNumber = original, normalizedNumber = normalized))
+                        val dao = CallManagerDatabase.get(this).dao()
+                        val listType = args["listType"] as? String ?: "ALLOWLIST"
+                        if (dao.allNumbers().none { it.normalizedNumber == normalized && it.listType == listType }) dao.addNumber(AllowedNumber(displayName = args["name"] as? String ?: "", originalNumber = original, normalizedNumber = normalized, listType = args["listType"] as? String ?: "ALLOWLIST"))
                     }.onSuccess { runOnUiThread { result.success(null) } }.onFailure { runOnUiThread { result.error("INVALID_NUMBER", it.message, null) } }
                 }
                 "deleteNumber" -> io.execute {
@@ -130,7 +133,7 @@ class MainActivity : FlutterActivity() {
                         val old = dao.allNumbers().first { it.id == id }
                         val original = args["number"] as String
                         val normalized = IranianPhoneNumber.normalize(original) ?: error("Enter a valid Iranian mobile number")
-                        dao.updateNumber(old.copy(displayName = args["name"] as? String ?: "", originalNumber = original, normalizedNumber = normalized))
+                        dao.updateNumber(old.copy(displayName = args["name"] as? String ?: "", originalNumber = original, normalizedNumber = normalized, listType = args["listType"] as? String ?: "ALLOWLIST"))
                     }.onSuccess { runOnUiThread { result.success(null) } }.onFailure { runOnUiThread { result.error("INVALID_NUMBER", it.message, null) } }
                 }
                 else -> result.notImplemented()
@@ -201,6 +204,6 @@ private fun AppSettings.asMap() = mapOf("screeningEnabled" to screeningEnabled, 
     "callHistoryEnabled" to callHistoryEnabled, "notificationsEnabled" to notificationsEnabled,
     "confirmBeforeRing" to confirmBeforeRing, "blockStyle" to blockStyle)
 private fun AllowedNumber.asMap() = mapOf("id" to id, "displayName" to displayName, "originalNumber" to originalNumber,
-    "normalizedNumber" to normalizedNumber, "enabled" to enabled)
+    "normalizedNumber" to normalizedNumber, "enabled" to enabled, "listType" to listType)
 private fun CallHistory.asMap() = mapOf("id" to id, "phoneNumber" to phoneNumber, "timestamp" to timestamp,
     "selectedMode" to selectedMode, "decision" to decision, "reason" to reason, "smsResult" to smsResult)

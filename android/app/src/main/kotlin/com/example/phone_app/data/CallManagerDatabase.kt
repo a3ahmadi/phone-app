@@ -28,7 +28,7 @@ interface CallManagerDao {
     @Query("DELETE FROM call_history") fun clearHistory()
 }
 
-@Database(entities = [AllowedNumber::class, CallHistory::class, AppSettings::class], version = 2, exportSchema = false)
+@Database(entities = [AllowedNumber::class, CallHistory::class, AppSettings::class], version = 3, exportSchema = false)
 abstract class CallManagerDatabase : RoomDatabase() {
     abstract fun dao(): CallManagerDao
 
@@ -36,7 +36,7 @@ abstract class CallManagerDatabase : RoomDatabase() {
         @Volatile private var instance: CallManagerDatabase? = null
         fun get(context: Context): CallManagerDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, CallManagerDatabase::class.java, "call_manager.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build().also { instance = it }
         }
 
@@ -45,6 +45,11 @@ abstract class CallManagerDatabase : RoomDatabase() {
          * old behaviour (block immediately, no prompt), so an upgrade never silently changes
          * what the app does.
          */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE allowed_numbers ADD COLUMN listType TEXT NOT NULL DEFAULT 'ALLOWLIST'")
+            }
+        }
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             // SQLite requires a constant default for ALTER TABLE ADD COLUMN, so the
             // blockStyle default is expressed as a string literal here.

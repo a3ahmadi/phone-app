@@ -4,7 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
-enum class OperatingMode { NORMAL, ALLOWLIST, DO_NOT_DISTURB }
+enum class OperatingMode { NORMAL, ALLOWLIST, BLOCKLIST, DO_NOT_DISTURB }
 
 /**
  * How a blocked call is terminated.
@@ -31,6 +31,7 @@ data class AllowedNumber(
     val originalNumber: String,
     val normalizedNumber: String,
     val enabled: Boolean = true,
+    @ColumnInfo(defaultValue = "'ALLOWLIST'") val listType: String = "ALLOWLIST",
     val createdAt: Long = System.currentTimeMillis(),
 )
 

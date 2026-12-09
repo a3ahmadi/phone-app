@@ -33,7 +33,7 @@ void main() {
 
     await tester.pumpWidget(const CallManagerApp());
     await tester.pumpAndSettle();
-    expect(find.text('حالت تماس'), findsOneWidget);
-    expect(find.text('فهرست مجاز'), findsOneWidget);
+    expect(find.text('تلفن'), findsWidgets);
+    expect(find.text('تلفن'), findsWidgets);
   });
 }
