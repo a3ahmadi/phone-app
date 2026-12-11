@@ -41,6 +41,8 @@ flutter build apk --release
 
 ## ساخت در GitHub Actions
 
+فایل‌های Gradle Wrapper در Git نگهداری می‌شوند؛ اسکریپت لینوکس با LF و مجوز اجرا ثبت شده است. گردش کار پیش از `testDebugUnitTest`، فایل محلی مسیرهای Flutter و Android SDK را از متغیرهای runner می‌سازد. تنظیمات امضا و خروجی انتخاب نوع APK نیز با آزمون‌های Python بررسی می‌شوند.
+
 گردش کار موجود، قالب کد، تحلیل Flutter، آزمون Flutter و آزمون سیاست تماس Android را بررسی می‌کند. برای خروجی release، این چهار Repository Secret را از همان کلید محلی تنظیم کنید:
 
 - `SIGNING_KEYSTORE_BASE64`: محتوای فایل JKS به صورت Base64

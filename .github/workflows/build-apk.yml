@@ -28,6 +28,12 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub
+      - name: Verify release signing configuration
+        run: python -m unittest discover -s tools -p "test_*.py"
+      - name: Configure Android SDK and Flutter paths
+        shell: bash
+        run: |
+          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > android/local.properties
       - name: Android policy tests
         working-directory: android
         run: ./gradlew testDebugUnitTest
@@ -38,25 +44,7 @@ jobs:
           STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        shell: python
-        run: |
-          import base64, os
-          from pathlib import Path
-          values = [os.environ[name] for name in ['KEYSTORE_BASE64', 'STORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD']]
-          ready = all(values)
-          if any(values) and not ready:
-              raise SystemExit('All four release signing secrets must be configured.')
-          if ready:
-              Path('android/ci-release.jks').write_bytes(base64.b64decode(values[0], validate=True))
-              def escape(value):
-                  return value.replace('\\', '\\\\').replace('\n', '\\n').replace('\r', '\\r')
-              Path('android/key.properties').write_text(
-                  'storeFile=../ci-release.jks\n' +
-                  'storePassword=' + escape(values[1]) + '\n' +
-                  'keyAlias=' + escape(values[2]) + '\n' +
-                  'keyPassword=' + escape(values[3]) + '\n', encoding='utf-8')
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write('ready=' + str(ready).lower() + '\n')
+        run: python tools/configure_ci_signing.py
       - name: Build signed release APK
         if: steps.signing.outputs.ready == 'true'
         run: flutter build apk --release --no-pub
