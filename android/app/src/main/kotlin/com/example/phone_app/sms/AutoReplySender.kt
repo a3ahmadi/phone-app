@@ -23,7 +23,10 @@ object AutoReplySender {
             } else {
                 SmsManager.getSmsManagerForSubscriptionId(selectedSubscriptionId)
             }
-            manager.sendTextMessage(number, null, text, null, null)
+            if (text.isBlank()) return "failed"
+            val parts = manager.divideMessage(text)
+            if (parts.size > 1) manager.sendMultipartTextMessage(number, null, parts, null, null)
+            else manager.sendTextMessage(number, null, text, null, null)
             "submitted"
         } catch (_: Exception) { "failed" }
     }

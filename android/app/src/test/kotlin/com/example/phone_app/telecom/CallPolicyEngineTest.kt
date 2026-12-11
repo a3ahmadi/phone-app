@@ -5,6 +5,22 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class CallPolicyEngineTest {
+    @Test fun blocklistRejectsOnlyListedNumbers() {
+        val blocked = setOf("+989123456789")
+        assertEquals(CallDecision.REJECT, CallPolicyEngine.decide(true, OperatingMode.BLOCKLIST, "09123456789", blocked).decision)
+        assertEquals(CallDecision.ALLOW, CallPolicyEngine.decide(true, OperatingMode.BLOCKLIST, "09121111111", blocked).decision)
+        assertEquals(CallDecision.ALLOW, CallPolicyEngine.decide(true, OperatingMode.BLOCKLIST, "+442079460000", blocked).decision)
+    }
+
+    @Test fun normalModeIgnoresLists() {
+        assertEquals(CallDecision.ALLOW, CallPolicyEngine.decide(true, OperatingMode.NORMAL, "09123456789", setOf("+989123456789")).decision)
+    }
+
+    @Test fun persianAndArabicNumbersNormalize() {
+        assertEquals("+989123456789", IranianPhoneNumber.normalize("۰۹۱۲ ۳۴۵ ۶۷۸۹"))
+        assertEquals("+989123456789", IranianPhoneNumber.normalize("٠٩١٢٣٤٥٦٧٨٩"))
+        assertEquals("+989123456789", IranianPhoneNumber.normalize("9123456789"))
+    }
     @Test fun screeningOffAlwaysAllows() {
         assertEquals(CallDecision.ALLOW, CallPolicyEngine.decide(false, OperatingMode.DO_NOT_DISTURB, "+989121234567", emptySet()).decision)
     }

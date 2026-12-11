@@ -13,7 +13,7 @@
 
          This Theme is only used starting with V2 of Flutter's Android embedding. -->
     <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
-        <item name="android:windowBackground">?android:colorBackground</item>
+        <item name="android:windowBackground">@color/app_background</item>
     </style>
     <!-- Pre-ring call prompt: full screen, no title, dark so it reads on the lock screen. -->
     <style name="DecisionTheme" parent="@android:style/Theme.Material.NoActionBar">

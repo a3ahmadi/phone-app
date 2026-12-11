@@ -18,6 +18,7 @@ object IranianPhoneNumber {
             digits.startsWith("0098") && digits.length == 14 -> "+" + digits.drop(2)
             digits.startsWith("98") && digits.length == 12 -> "+$digits"
             digits.startsWith("0") && digits.length == 11 -> "+98${digits.drop(1)}"
+            digits.startsWith("9") && digits.length == 10 -> "+98$digits"
             else -> return null
         }
         return canonical.takeIf { it.matches(Regex("\\+989\\d{9}")) }

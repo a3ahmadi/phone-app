@@ -17,6 +17,13 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val channelName = "com.example.phone_app/call_manager"
+    private lateinit var flutterChannel: MethodChannel
+    private var observingHistory = false
+    private val historyObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            if (::flutterChannel.isInitialized) flutterChannel.invokeMethod("historyChanged", null)
+        }
+    }
 
     // Pending system dialogs, so the Dart side waits for the real result instead
     // of guessing after a fixed delay.
@@ -25,9 +32,14 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).setMethodCallHandler { call, result ->
+        flutterChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        flutterChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "requestRole" -> {
+                    if (pendingRoleResult != null) {
+                        result.error("ROLE_PENDING", "درخواست قبلی دسترسی تماس را تکمیل کنید", null)
+                        return@setMethodCallHandler
+                    }
                     if (Build.VERSION.SDK_INT >= 29) {
                         val roles = getSystemService(RoleManager::class.java)
                         if (roles.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) {
@@ -45,6 +57,14 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "requestContacts" -> requestPermission(Manifest.permission.READ_CONTACTS, REQ_CONTACTS, result)
+                "dialNumber" -> {
+                    val number = (call.arguments as? Map<*, *>)?.get("number") as? String
+                    runCatching {
+                        require(!number.isNullOrBlank())
+                        startActivity(Intent(Intent.ACTION_DIAL, android.net.Uri.fromParts("tel", number, null)))
+                    }.onSuccess { result.success(null) }.onFailure { result.error("DIAL", "برنامه تلفن در دسترس نیست", null) }
+                }
+                "requestCallLog" -> requestPermission(Manifest.permission.READ_CALL_LOG, REQ_CALL_LOG, result)
                 "requestSmsPermission" -> requestPermission(Manifest.permission.SEND_SMS, REQ_SMS, result)
                 "requestPhoneState" -> requestPermission(Manifest.permission.READ_PHONE_STATE, REQ_PHONE_STATE, result)
                 "requestNotifications" -> {
@@ -71,6 +91,7 @@ class MainActivity : FlutterActivity() {
                     runCatching {
                         val dao = CallManagerDatabase.get(this).dao()
                         val settings = dao.getSettingsOrDefault()
+                        getSharedPreferences("call_mode", MODE_PRIVATE).edit().putString("selectedMode", settings.selectedMode).commit()
                         val role = Build.VERSION.SDK_INT >= 29 && getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
                         val sims = if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
                             getSystemService(SubscriptionManager::class.java).activeSubscriptionInfoList.orEmpty().map {
@@ -79,43 +100,54 @@ class MainActivity : FlutterActivity() {
                         } else emptyList()
                         mapOf("settings" to settings.asMap(), "roleHeld" to role,
                             "contactsGranted" to (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED),
+                            "callLogGranted" to (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED),
                             "smsGranted" to (ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED),
                             "phoneStateGranted" to (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED),
                             "notificationsGranted" to (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED),
                             "mobileNetworkType" to currentMobileNetworkType(),
-                            "numbers" to dao.allNumbers().map { it.asMap() }, "history" to dao.recentHistory().map { it.asMap() }, "subscriptions" to sims)
+                            "numbers" to dao.allNumbers().map { it.asMap() }, "historyPage" to PhoneHistory(this).page(), "subscriptions" to sims)
                     }.onSuccess { runOnUiThread { result.success(it) } }.onFailure { runOnUiThread { result.error("STORAGE", it.message, null) } }
+                }
+                "getHistory" -> io.execute {
+                    runCatching {
+                        val offset = ((call.arguments as? Map<*, *>)?.get("offset") as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
+                        PhoneHistory(this).page(offset)
+                    }.onSuccess { runOnUiThread { result.success(it) } }
+                        .onFailure { runOnUiThread { result.error("HISTORY", "خواندن تاریخچه امکان‌پذیر نیست؛ دسترسی تاریخچه را بررسی کنید.", null) } }
                 }
                 "setSettings" -> io.execute {
                     runCatching {
                         val old = CallManagerDatabase.get(this).dao().getSettingsOrDefault()
                         val args = call.arguments as Map<*, *>
                         val mode = args["selectedMode"] as? String ?: old.selectedMode
+                        require(mode in OperatingMode.entries.map { it.name }) { "حالت تماس نامعتبر است" }
                         CallManagerDatabase.get(this).dao().saveSettings(old.copy(
-                            screeningEnabled = args["screeningEnabled"] as? Boolean ?: old.screeningEnabled,
+                            screeningEnabled = mode != OperatingMode.NORMAL.name,
                             selectedMode = mode,
                             autoReplyEnabled = args["autoReplyEnabled"] as? Boolean ?: old.autoReplyEnabled,
                             autoReplyText = args["autoReplyText"] as? String ?: old.autoReplyText,
-                            selectedSmsSubscriptionId = (args["selectedSmsSubscriptionId"] as? Number)?.toInt(),
+                            selectedSmsSubscriptionId = if (args.containsKey("selectedSmsSubscriptionId")) (args["selectedSmsSubscriptionId"] as? Number)?.toInt() else old.selectedSmsSubscriptionId,
                             callHistoryEnabled = args["callHistoryEnabled"] as? Boolean ?: old.callHistoryEnabled,
                             notificationsEnabled = args["notificationsEnabled"] as? Boolean ?: old.notificationsEnabled,
                             confirmBeforeRing = false,
                             blockStyle = "IMMEDIATE"))
+                        getSharedPreferences("call_mode", MODE_PRIVATE).edit().putString("selectedMode", mode).commit()
                     }.onSuccess { runOnUiThread { result.success(null) } }.onFailure { runOnUiThread { result.error("STORAGE", it.message, null) } }
                 }
                 "addNumber" -> io.execute {
                     runCatching {
                         val args = call.arguments as Map<*, *>
                         val original = args["number"] as String
-                        val normalized = IranianPhoneNumber.normalize(original) ?: error("Enter a valid Iranian mobile number")
+                        val normalized = IranianPhoneNumber.normalize(original) ?: error("شماره موبایل معتبر وارد کنید؛ مانند 09123456789")
                         val dao = CallManagerDatabase.get(this).dao()
                         val listType = args["listType"] as? String ?: "ALLOWLIST"
                         if (dao.allNumbers().none { it.normalizedNumber == normalized && it.listType == listType }) dao.addNumber(AllowedNumber(displayName = args["name"] as? String ?: "", originalNumber = original, normalizedNumber = normalized, listType = args["listType"] as? String ?: "ALLOWLIST"))
                     }.onSuccess { runOnUiThread { result.success(null) } }.onFailure { runOnUiThread { result.error("INVALID_NUMBER", it.message, null) } }
                 }
                 "deleteNumber" -> io.execute {
-                    CallManagerDatabase.get(this).dao().deleteNumber((call.arguments as Number).toLong())
-                    runOnUiThread { result.success(null) }
+                    runCatching { CallManagerDatabase.get(this).dao().deleteNumber((call.arguments as Number).toLong()) }
+                        .onSuccess { runOnUiThread { result.success(null) } }
+                        .onFailure { runOnUiThread { result.error("STORAGE", "حذف شماره انجام نشد", null) } }
                 }
                 "setNumberEnabled" -> io.execute {
                     runCatching {
@@ -132,7 +164,9 @@ class MainActivity : FlutterActivity() {
                         val id = (args["id"] as Number).toLong()
                         val old = dao.allNumbers().first { it.id == id }
                         val original = args["number"] as String
-                        val normalized = IranianPhoneNumber.normalize(original) ?: error("Enter a valid Iranian mobile number")
+                        val normalized = IranianPhoneNumber.normalize(original) ?: error("شماره موبایل معتبر وارد کنید؛ مانند 09123456789")
+                        val listType = args["listType"] as? String ?: old.listType
+                        require(dao.allNumbers().none { it.id != id && it.normalizedNumber == normalized && it.listType == listType }) { "این شماره در فهرست وجود دارد" }
                         dao.updateNumber(old.copy(displayName = args["name"] as? String ?: "", originalNumber = original, normalizedNumber = normalized, listType = args["listType"] as? String ?: "ALLOWLIST"))
                     }.onSuccess { runOnUiThread { result.success(null) } }.onFailure { runOnUiThread { result.error("INVALID_NUMBER", it.message, null) } }
                 }
@@ -146,6 +180,10 @@ class MainActivity : FlutterActivity() {
             result.success(true)
             return
         }
+        if (pendingPermissionResults.isNotEmpty()) {
+            result.error("PERMISSION_PENDING", "درخواست قبلی دسترسی را تکمیل کنید", null)
+            return
+        }
         pendingPermissionResults[requestCode] = result
         requestPermissions(arrayOf(permission), requestCode)
     }
@@ -153,7 +191,26 @@ class MainActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        if (requestCode == REQ_CALL_LOG && granted) observeHistory()
         pendingPermissionResults.remove(requestCode)?.success(granted)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        observeHistory()
+    }
+
+    override fun onPause() {
+        if (observingHistory) contentResolver.unregisterContentObserver(historyObserver)
+        observingHistory = false
+        super.onPause()
+    }
+
+    private fun observeHistory() {
+        if (!observingHistory && ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED) {
+            runCatching { contentResolver.registerContentObserver(android.provider.CallLog.Calls.CONTENT_URI, true, historyObserver) }
+                .onSuccess { observingHistory = true }
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -179,6 +236,7 @@ class MainActivity : FlutterActivity() {
         private const val REQ_SMS = 43
         private const val REQ_PHONE_STATE = 44
         private const val REQ_NOTIFICATIONS = 45
+        private const val REQ_CALL_LOG = 46
     }
 
     /**
@@ -205,5 +263,3 @@ private fun AppSettings.asMap() = mapOf("screeningEnabled" to screeningEnabled, 
     "confirmBeforeRing" to confirmBeforeRing, "blockStyle" to blockStyle)
 private fun AllowedNumber.asMap() = mapOf("id" to id, "displayName" to displayName, "originalNumber" to originalNumber,
     "normalizedNumber" to normalizedNumber, "enabled" to enabled, "listType" to listType)
-private fun CallHistory.asMap() = mapOf("id" to id, "phoneNumber" to phoneNumber, "timestamp" to timestamp,
-    "selectedMode" to selectedMode, "decision" to decision, "reason" to reason, "smsResult" to smsResult)

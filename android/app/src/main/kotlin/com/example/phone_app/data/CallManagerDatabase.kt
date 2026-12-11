@@ -24,7 +24,10 @@ interface CallManagerDao {
     @Query("DELETE FROM allowed_numbers WHERE id = :id") fun deleteNumber(id: Long)
     @Insert fun addHistory(entry: CallHistory): Long
     @Query("UPDATE call_history SET smsResult = :result WHERE id = :id") fun updateSmsResult(id: Long, result: String)
-    @Query("SELECT * FROM call_history ORDER BY timestamp DESC LIMIT 50") fun recentHistory(): List<CallHistory>
+    @Query("SELECT * FROM call_history WHERE timestamp >= :from AND timestamp <= :to ORDER BY timestamp DESC")
+    fun historyBetween(from: Long, to: Long): List<CallHistory>
+    @Query("SELECT * FROM call_history ORDER BY timestamp DESC LIMIT :limit OFFSET :offset")
+    fun historyPage(limit: Int, offset: Int): List<CallHistory>
     @Query("DELETE FROM call_history") fun clearHistory()
 }
 

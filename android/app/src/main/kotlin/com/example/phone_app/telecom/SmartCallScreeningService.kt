@@ -1,120 +1,67 @@
 package com.example.phone_app.telecom
 
-import android.content.Intent
-import android.os.Build
-import android.os.SystemClock
 import android.telecom.Call
 import android.telecom.CallScreeningService
 import android.util.Log
-import com.example.phone_app.data.BlockStyle
-import com.example.phone_app.data.CallHistory
-import com.example.phone_app.data.CallManagerDatabase
-import com.example.phone_app.data.OperatingMode
-import com.example.phone_app.data.getSettingsOrDefault
+import com.example.phone_app.data.*
 import com.example.phone_app.notifications.CallNotifications
-
 import com.example.phone_app.sms.AutoReplySender
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class SmartCallScreeningService : CallScreeningService() {
-    /**
-     * Screening must run off the main thread. `onScreenCall` is delivered on the main looper,
-     * and the "confirm before ring" prompt waits up to ~4.7 s for the user. Blocking the main
-     * thread would freeze the very prompt we are waiting for, because the prompt Activity lives
-     * in the same process. A cached pool also keeps a second simultaneous call from queueing
-     * behind the first one.
-     */
-    private val screeningIo = Executors.newCachedThreadPool()
-    private val io = Executors.newSingleThreadExecutor()
-
     override fun onScreenCall(details: Call.Details) {
-        if (Build.VERSION.SDK_INT < 29 || details.callDirection != Call.Details.DIRECTION_INCOMING) {
+        // Outgoing calls are informational only; Telecom does not accept a response.
+        if (details.callDirection != Call.Details.DIRECTION_INCOMING) return
+        if (getSharedPreferences("call_mode", MODE_PRIVATE).getString("selectedMode", null) == OperatingMode.NORMAL.name) {
             respondToCall(details, CallResponse.Builder().build())
             return
         }
         val number = details.handle?.takeIf { it.scheme == "tel" }?.schemeSpecificPart
-        // Telecom gives the whole screening pass ~5 s, not 5 s for the prompt alone. Pin one
-        // absolute deadline so policy lookup + prompt + response all fit inside it.
-        val deadline = SystemClock.elapsedRealtime() + RESPOND_BUDGET_MS
-        screeningIo.execute { handleIncomingCall(details, number, deadline) }
-    }
-
-    private fun handleIncomingCall(details: Call.Details, number: String?, deadline: Long) {
-        // 1) Policy. Fast database lookup; fall back to "allow" if it takes too long.
-        val policy = try {
-            val settings = loadSettings()
-            val mode = runCatching { OperatingMode.valueOf(settings.selectedMode) }
-                .getOrDefault(OperatingMode.NORMAL)
-            val allowlist = if (mode == OperatingMode.ALLOWLIST || mode == OperatingMode.BLOCKLIST) {
-                CallManagerDatabase.get(this).dao().enabledNumbers()
-                    .filter { it.listType == mode.name }.map { it.normalizedNumber }
-                    .toSet()
-            } else emptySet()
-            CallPolicyEngine.decide(settings.screeningEnabled, mode, number, allowlist) to settings
-        } catch (error: Exception) {
-            Log.e(TAG, "Could not load call policy; allowing call", error)
-            PolicyResult(CallDecision.ALLOW, "policy_unavailable") to null
-        }
-        val (result, settings) = policy
-
-        val decision = result
-        val style = BlockStyle.IMMEDIATE
-        val rejected = decision.decision == CallDecision.REJECT
-        val action = BlockingStrategy.actionFor(rejected, style)
-        Log.i(TAG, "Screened incoming call: decision=${decision.decision}, reason=${decision.reason}, style=$style")
-
-        // 4) History, notification, auto-reply. Dispatched *before* respondToCall because
-        // Telecom unbinds the service right after the response, and onDestroy may shut the
-        // executor down before we get a chance to queue this.
-        runCatching {
-            io.execute {
+        screening.execute {
+            val policy = CompletableFuture.supplyAsync({
+                val dao = CallManagerDatabase.get(this).dao()
+                val settings = dao.getSettingsOrDefault()
+                val mode = runCatching { OperatingMode.valueOf(settings.selectedMode) }.getOrDefault(OperatingMode.NORMAL)
+                val numbers = if (mode == OperatingMode.ALLOWLIST || mode == OperatingMode.BLOCKLIST)
+                    dao.enabledNumbers().filter { it.listType == mode.name }.map { it.normalizedNumber }.toSet()
+                else emptySet()
+                CallPolicyEngine.decide(true, mode, number, numbers) to settings
+            }, database)
+            val outcome = runCatching { policy.get(1500, TimeUnit.MILLISECONDS) }.getOrElse {
+                policy.cancel(true)
+                Log.w("CallManager", "Call policy unavailable; allowing call")
+                null
+            }
+            val rejected = outcome?.first?.decision == CallDecision.REJECT
+            respondToCall(details, CallResponse.Builder().setDisallowCall(rejected).setRejectCall(rejected).build())
+            val (decision, settings) = outcome ?: return@execute
+            // NORMAL has no app history, notification or SMS side effects.
+            if (settings.selectedMode == OperatingMode.NORMAL.name) return@execute
+            effects.execute {
                 runCatching {
                     val dao = CallManagerDatabase.get(this).dao()
-                    val liveSettings = dao.getSettingsOrDefault()
-                    var historyId: Long? = null
-                    if (liveSettings.callHistoryEnabled) historyId = dao.addHistory(
-                        CallHistory(phoneNumber = number, selectedMode = liveSettings.selectedMode, decision = decision.decision.name, reason = decision.reason,
-                            smsResult = if (rejected && liveSettings.autoReplyEnabled && number != null) "pending" else null)
-                    )
-                    if (rejected && liveSettings.notificationsEnabled) CallNotifications.rejected(this, number)
-                    if (rejected && liveSettings.autoReplyEnabled && number != null) {
-                        val smsStatus = AutoReplySender.send(this, number, liveSettings.autoReplyText, liveSettings.selectedSmsSubscriptionId)
-                        Log.i(TAG, "Auto-reply SMS result=$smsStatus")
-                        if (historyId != null) dao.updateSmsResult(historyId, smsStatus)
+                    val id = if (settings.callHistoryEnabled) dao.addHistory(CallHistory(
+                        phoneNumber = number,
+                        timestamp = details.creationTimeMillis.takeIf { it > 0 } ?: System.currentTimeMillis(),
+                        selectedMode = settings.selectedMode, decision = decision.decision.name, reason = decision.reason,
+                        smsResult = if (rejected && settings.autoReplyEnabled && number != null) "pending" else null,
+                    )) else null
+                    if (rejected && settings.notificationsEnabled) CallNotifications.rejected(this, number)
+                    if (rejected && settings.autoReplyEnabled && number != null) {
+                        val status = AutoReplySender.send(this, number, settings.autoReplyText, settings.selectedSmsSubscriptionId)
+                        if (id != null) dao.updateSmsResult(id, status)
                     }
-                }
+                }.onFailure { Log.w("CallManager", "Could not save call result") }
             }
         }
-
-        respondToCall(
-            details,
-            CallResponse.Builder()
-                .setDisallowCall(!action.allow)
-                .setRejectCall(action.rejectNow)
-                .build(),
-        )
-    }
-
-    private fun loadSettings() = CompletableFuture.supplyAsync({
-        CallManagerDatabase.get(this).dao().getSettingsOrDefault()
-    }, screeningIo).get(1200, TimeUnit.MILLISECONDS)
-
-    override fun onDestroy() {
-        io.shutdown()
-        screeningIo.shutdown()
-        super.onDestroy()
     }
 
     companion object {
-        private const val TAG = "SmartCallScreening"
-
-        /** Telecom un-silences the call and ignores us after 5 s, so stay well inside that. */
-        private const val RESPOND_BUDGET_MS = 4700L
-        private const val PROMPT_WINDOW_MS = 4000L
-        private const val MIN_PROMPT_MS = 1200L
-        private const val RESPONSE_RESERVE_MS = 250L
-        private const val PROMPT_GRACE_MS = 100L
+        // Survive Telecom unbinding immediately after the response.
+        private val screening = Executors.newCachedThreadPool()
+        private val database = Executors.newCachedThreadPool()
+        private val effects = Executors.newSingleThreadExecutor()
     }
 }
